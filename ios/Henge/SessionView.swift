@@ -381,7 +381,7 @@ struct SessionView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         } primaryAction: {
-            switcher.next()
+            if !HardwareMouse.shared.ownsTap(on: "Switch apps") { switcher.next() }
         }
         .accessibilityLabel("Switch apps on the Mac")
     }
@@ -404,7 +404,10 @@ struct SessionView: View {
     }
 
     private func tool(_ symbol: String, _ label: String, tint: Color = Desk.text, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            // The controls are for fingers: a physical trackpad's click goes only to the Mac.
+            if !HardwareMouse.shared.ownsTap(on: label) { action() }
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(tint)

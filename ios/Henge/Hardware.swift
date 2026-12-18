@@ -171,6 +171,9 @@ final class HardwareMouse {
     private var mice: [GCMouse] = []
     private var buttons = PhysicalMouseButtons(swapsRightAndMiddle: false)
     private var buttonsLogged = 0
+    private var buttonsDown: Set<Int32> = []
+    private var lastButtonChange: CFTimeInterval = 0
+    private var straysLogged = 0
     private var restX: Float = 0, restY: Float = 0
     private var speed: Float = 1
     private var reverse = false
@@ -223,6 +226,7 @@ final class HardwareMouse {
     }
 
     func releaseButtons() {
+        buttonsDown.removeAll()
         for button in buttons.releaseAll() { henge_vm_mouse_button(button, 0) }
     }
 
@@ -248,7 +252,20 @@ final class HardwareMouse {
         henge_vm_mouse_move(Int32(x), Int32(y))
     }
 
+    /// Whether what was just tapped in the app was this mouse's click, which is the Mac's. iPadOS's own pointer can be
+    /// left, unseen, over one of the session's controls, and a click then pressed that control as well.
+    func ownsTap(on control: String) -> Bool {
+        guard !buttonsDown.isEmpty || CACurrentMediaTime() - lastButtonChange < 0.3 else { return false }
+        if straysLogged < 8 {
+            straysLogged += 1
+            HengeLog.log("input", "physical click kept from the control \(control)")
+        }
+        return true
+    }
+
     private func button(_ physicalButton: Int32, _ pressed: Bool) {
+        lastButtonChange = CACurrentMediaTime()
+        if pressed { buttonsDown.insert(physicalButton) } else { buttonsDown.remove(physicalButton) }
         guard let guestButton = buttons.event(physicalButton, pressed: pressed) else { return }
         if buttonsLogged < 32 {
             buttonsLogged += 1

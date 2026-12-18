@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.3 (104)
+
+- A click of a physical trackpad or mouse no longer presses the session's controls as well as the Mac: with iPadOS's
+  hidden pointer left over the keyboard button, each click opened the row of keys and made the Mac's screen smaller.
+
 ## 0.3.2 (103)
 
 - A button in the session's controls switches apps on the Mac (⌘-Tab, which iPadOS keeps for itself). Tap again to go
