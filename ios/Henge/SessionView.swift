@@ -303,7 +303,7 @@ struct SessionView: View {
 
     @ViewBuilder private func uprightControls(_ layout: Layout) -> some View {
         if !typing && !controlsHidden {
-            HStack {
+            HStack(spacing: 0) {
                 tool("eye.slash", "Hide controls") { hideControls() }
                 Spacer(minLength: 0)
                 tool("keyboard", "Keyboard") { typing = true }
