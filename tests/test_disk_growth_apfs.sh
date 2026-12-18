@@ -8,7 +8,7 @@ IMG="$T/disk.img"
 DEV=""
 attach() { DEV=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse "$IMG" | awk 'NR==1{print $1}')
   for _ in $(seq 30); do [ -e /Volumes/GrowMain/a ] && [ -e /Volumes/GrowTail/b ] && return 0; sleep 1; done; return 1; }
-detach() { hdiutil detach "$DEV" -force || { sleep 3; hdiutil detach "$DEV" -force; }; DEV=""; }
+detach() { hdiutil detach "$DEV" -force || { sleep 5; hdiutil detach "$DEV" -force; } || { sleep 10; hdiutil detach "$DEV" -force; }; DEV=""; }
 trap '[ -n "$DEV" ] && hdiutil detach "$DEV" -force; rm -rf "$T"' EXIT
 
 mkfile -n 3g "$IMG"
@@ -31,6 +31,11 @@ diskutil verifyVolume /Volumes/GrowTail
 [ "$(shasum -a 256 < /Volumes/GrowMain/a)" = "$SUM_A" ]
 [ "$(shasum -a 256 < /Volumes/GrowTail/b)" = "$SUM_B" ]
 diskutil apfs resizeContainer "${DEV}s$PART" 0
+# Look again from a fresh attach, as after restarting the Mac: the size df gives right after a live resize is stale.
+detach
+attach
+SIZE=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerSize raw -)
+[ "$SIZE" -ge 7000000000 ]
 [ "$(df -g /Volumes/GrowMain | awk 'NR==2{print $2}')" -ge 6 ]
 [ "$(shasum -a 256 < /Volumes/GrowMain/a)" = "$SUM_A" ]
 diskutil verifyVolume /Volumes/GrowMain
