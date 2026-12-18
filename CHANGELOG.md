@@ -4,6 +4,19 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.4.0 (109)
+
+- Keyboard: ⌥ Tab switches apps on the Mac, as ⌘ Tab would; ⌘Q, ⌘W, ⌘M, ⌘N and ⌘, are offered to the Mac before iPadOS,
+  and ⌃⌥Q is always the Mac's ⌘Q.
+- The session's controls can be chosen, ordered and moved (Settings, Session controls), with new buttons for build mode,
+  Spotlight, Mission Control, screenshots and Force Quit.
+- Files can be sent to the Mac's Henge folder from any app's Share sheet.
+- Pictures can be copied and pasted both ways. The Mac needs the set up command again for it.
+- Build mode, for long work: the screen draws less, so the device stays cooler.
+- A Live Activity with the Mac's state, and notifications when it turns off, the device gets hot or memory is short.
+- Henge is in Spanish, apart from the JIT setup screens and some errors.
+- A SideStore source, and a daily check for new builds and for changes in the official Henge.
+
 ## 0.3.7 (108)
 
 - The Mac keeps running while another app is in front (Settings, In the background). Henge plays silence so iOS doesn't

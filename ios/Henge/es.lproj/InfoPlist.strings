@@ -1,0 +1,3 @@
+NSCameraUsageDescription = "Henge puede usar los botones de volumen como botones del ratón. Para recibirlos necesita la cámara activa; no graba, guarda ni muestra video.";
+NSLocationWhenInUseUsageDescription = "Solo si lo activas en Ajustes: seguir la ubicación mantiene tu Mac trabajando mientras usas otra app. Henge no la guarda ni la envía.";
+NSLocalNetworkUsageDescription = "Henge usa la red local para enlazarse con este dispositivo y activar JIT, sin computadora.";

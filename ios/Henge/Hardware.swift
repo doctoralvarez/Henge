@@ -82,6 +82,38 @@ enum Device {
 enum HardwareKeys {
     private static var held: Set<UInt8> = []
     private static var lastKey: CFTimeInterval = 0
+    static let switchKey = "henge.keys.optionTab"
+    /// ⌥-Tab standing in for ⌘-Tab, which iPadOS keeps: ⌘ is down on the Mac for as long as ⌥ is held here.
+    private static var switching = false
+    private static let tab: UInt8 = 0x2b, q: UInt8 = 0x14
+    private static let leftCommand: UInt8 = 0xe3
+    private static func holds(_ usages: UInt8...) -> Bool { usages.contains { held.contains($0) } }
+    static var commandHeld: Bool { holds(0xe3, 0xe7) }
+    static func isHeld(_ usage: UInt8) -> Bool { held.contains(usage) }
+
+    /// Keys Henge means differently from what is pressed. True if it has dealt with this one.
+    private static func standsIn(_ usage: UInt8, down: Bool) -> Bool {
+        guard UserDefaults.standard.object(forKey: switchKey) as? Bool ?? true else { return false }
+        let option = usage == 0xe2 || usage == 0xe6
+        if switching, option, !down {
+            switching = false
+            henge_vm_key_hid(leftCommand, 0)
+            return true // the Mac let go of ⌥ when the switching began
+        }
+        guard down, holds(0xe2, 0xe6), !commandHeld else { return false }
+        if usage == tab, !holds(0xe0, 0xe4), !switching {
+            switching = true
+            for key in [UInt8(0xe2), 0xe6] where held.contains(key) { henge_vm_key_hid(key, 0) }
+            henge_vm_key_hid(leftCommand, 1)
+            return false // and Tab itself goes through
+        }
+        if usage == q, holds(0xe0, 0xe4) { // ⌃⌥Q: ⌘Q. Not ⌥Q, which types @ on some keyboards.
+            for key in [UInt8(0xe0), 0xe2, 0xe4, 0xe6] where held.contains(key) { henge_vm_key_hid(key, 0) }
+            for (key, on) in [(leftCommand, 1), (q, 1), (q, 0), (leftCommand, 0)] as [(UInt8, Int32)] { henge_vm_key_hid(key, on) }
+            return true
+        }
+        return false
+    }
 
     /// With the on-screen keyboard's view holding the keyboard, iOS may also offer a hardware key as
     /// text, and again as it repeats. The Mac has the key already, and repeats it itself.
@@ -108,7 +140,7 @@ enum HardwareKeys {
                 continue
             }
             let usage = UInt8(raw)
-            henge_vm_key_hid(usage, down ? 1 : 0)
+            if !standsIn(usage, down: down) { henge_vm_key_hid(usage, down ? 1 : 0) }
             if usage < 0xe0 { lastKey = CACurrentMediaTime() }
             if down {
                 held.insert(usage)
@@ -123,6 +155,8 @@ enum HardwareKeys {
     /// iPadOS can keep a key's release when it takes over, as it does for ⌘-Tab: the Mac must not
     /// go on thinking the key is down.
     static func releaseAll() {
+        if switching { henge_vm_key_hid(leftCommand, 0) }
+        switching = false
         for usage in held { henge_vm_key_hid(usage, 0) }
         held.removeAll()
     }

@@ -124,6 +124,10 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
 }
 @end
 
+/* Frames a second the device shows at most; 0 for all the guest makes. */
+static _Atomic int frame_cap;
+void hv_pvg_metal_set_frame_cap(int fps) { atomic_store(&frame_cap, fps); }
+
 @class HvContext;
 
 @interface HvReplay : NSObject {
@@ -147,6 +151,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
        GPU's completion handlers run in the order of commit. */
     _Atomic int inflight;
     _Atomic int stopping;
+    double last_shown; /* only presentLoop touches it */
     _Atomic int gpu_off; /* iOS takes the GPU from an app in the background: see hv_pvg_metal_set_gpu */
     dispatch_group_t completions;
     id<MTLCommandBuffer> last_cb;
@@ -2432,6 +2437,12 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
 
 - (void)presentLoop {
     for (;;) @autoreleasepool {
+        int cap = atomic_load(&frame_cap);
+        if (cap > 0) { /* fewer frames on the device's screen: a cooler device while the Mac is busy */
+            double wait = last_shown + 1.0 / cap - now_seconds();
+            if (wait > 0 && wait <= 1) usleep((useconds_t)(wait * 1e6));
+            last_shown = now_seconds();
+        }
         os_unfair_lock_lock(&screen_lock);
         if (!screen_dirty || !layer || atomic_load(&gpu_off)) {
             presenter_running = NO;

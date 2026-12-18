@@ -35,6 +35,11 @@ enum Sharing {
                 UIPasteboard.general.string = String(cString: text)
                 free(text)
             }
+            var length = 0
+            if let png = henge_share_take_image(&length) {
+                // As the file's own bytes, so nothing is lost and it isn't decoded here.
+                UIPasteboard.general.setData(Data(bytesNoCopy: png, count: length, deallocator: .free), forPasteboardType: "public.png")
+            }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
     }
@@ -63,16 +68,48 @@ final class PasteToMac: ObservableObject {
     func paste() {
         guard !busy else { return }
         let board = UIPasteboard.general
+        if !board.hasStrings, !board.hasURLs, board.hasImages {
+            pasteImage(board)
+            return
+        }
         guard let text = board.string ?? board.url?.absoluteString, !text.isEmpty else {
             show(board.hasStrings || board.hasURLs
-                 ? "iOS didn't allow it. In Settings, Apps, Henge, set Paste from Other Apps to Allow."
-                 : "There is no text to paste. Copy some first.")
+                 ? L("iOS didn't allow it. In Settings, Apps, Henge, set Paste from Other Apps to Allow.")
+                 : L("There is nothing to paste. Copy something first."))
             return
         }
         busy = true
         Task {
             await send(text)
             busy = false
+        }
+    }
+
+    /// A picture, as PNG. Only a helper that knows pictures can take it: there is no typing one.
+    private func pasteImage(_ board: UIPasteboard) {
+        let seen = henge_share_image_seen()
+        guard seen >= 0, seen < 40 else {
+            show(L("To paste pictures, set up sharing on the Mac again: Details, Sharing."))
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            let ready = board.data(forPasteboardType: "public.png"), image = ready == nil ? board.image : nil
+            let png = await Task.detached(priority: .userInitiated) { ready ?? image?.pngData() }.value
+            guard let png, png.count <= 64 << 20 else {
+                show(L("This picture can't be pasted."))
+                return
+            }
+            png.withUnsafeBytes { henge_share_set_image($0.baseAddress, $0.count) }
+            guard await wait(30, { henge_share_image_delivered() != 0 }) else {
+                show(L("The Mac didn't take the picture in time. Try again."))
+                return
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            AppSwitcher.shared.finish()
+            StickyKeys.shared.releaseAll()
+            Keys.chord(Keys.command, "v")
         }
     }
 
@@ -83,7 +120,7 @@ final class PasteToMac: ObservableObject {
         guard Sharing.helperRunning else {
             // Typed, as far as the keyboard can: a Return could send or run something half way.
             guard Keys.canType(text) else {
-                show("This text needs sharing set up on the Mac: see Details, Sharing.")
+                show(L("This text needs sharing set up on the Mac: see Details, Sharing."))
                 return
             }
             AppSwitcher.shared.finish()
@@ -95,7 +132,7 @@ final class PasteToMac: ObservableObject {
         henge_share_set_clipboard(text)
         // Not before the Mac has it, or Command-V would paste what it had before.
         guard await wait(15, { henge_share_clipboard_delivered() != 0 }) else {
-            show("The Mac didn't take the text in time. Try again.")
+            show(L("The Mac didn't take the text in time. Try again."))
             return
         }
         try? await Task.sleep(nanoseconds: 400_000_000) // the helper has it; now onto the Mac's clipboard

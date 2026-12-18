@@ -13,13 +13,14 @@
 static char sock_path[100];
 
 /* One GET, as the helper makes it. Returns the status; the body and the sequence number go out. */
+static const char *lane = "clipboard";
 static int get(const char *since, char *body, size_t cap, unsigned long *seq) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     strcpy(a.sun_path, sock_path);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     assert(connect(fd, (struct sockaddr *)&a, sizeof a) == 0);
     char buf[4096];
-    int n = snprintf(buf, sizeof buf, "GET /.henge/clipboard?since=%s HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\n\r\n", since);
+    int n = snprintf(buf, sizeof buf, "GET /.henge/%s?since=%s HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\n\r\n", lane, since);
     assert(write(fd, buf, (size_t)n) == n);
     size_t have = 0;
     ssize_t got;
@@ -84,6 +85,27 @@ int main(void) {
     body[got] = 0;
     assert(strstr(body, "200 OK"));
     close(fd);
+
+    /* Pictures: no helper for them yet, then one that takes the picture, and one that sends its own. */
+    lane = "image";
+    assert(hv_share_image_seen() == -1);
+    assert(get("9223372036854775807", body, sizeof body, &seq) == 204 && hv_share_image_seen() >= 0);
+    hv_share_set_image("\x89PNG-from-device", 16);
+    assert(!hv_share_image_delivered());
+    snprintf(since, sizeof since, "%lu", seq);
+    assert(get(since, body, sizeof body, &seq) == 200 && !strcmp(body, "\x89PNG-from-device"));
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(connect(fd, (struct sockaddr *)&a, sizeof a) == 0);
+    n = snprintf(req, sizeof req, "PUT /.henge/image HTTP/1.1\r\nHost: 10.0.2.4\r\nContent-Length: 10\r\nConnection: close\r\n\r\n\x89PNG-guest");
+    assert(write(fd, req, (size_t)n) == n);
+    got = read(fd, body, sizeof body - 1);
+    assert(got > 0 && !strncmp(body, "HTTP/1.1 204", 12));
+    close(fd);
+    size_t len = 0;
+    char *png = hv_share_take_image(&len);
+    assert(png && len == 10 && !memcmp(png, "\x89PNG-guest", 10));
+    free(png);
+    assert(hv_share_take_image(&len) == NULL);
     unlink(sock_path);
     rmdir(dir);
     puts("share clipboard ok");

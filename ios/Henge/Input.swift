@@ -64,6 +64,23 @@ struct KeyboardCatcher: UIViewRepresentable {
         /// Fingers belong to the session (they drive the Mac's trackpad), not to iPadOS's undo/copy/paste bar.
         override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
 
+        /// Shortcuts iPadOS would act on (⌘Q and ⌘W close Henge itself) go to the Mac. ⌘-Tab, ⌘-Space and ⌘H are iPadOS's
+        /// own and never reach an app.
+        override var keyCommands: [UIKeyCommand]? { Self.macCommands }
+        private static let macCommands: [UIKeyCommand] = ["q", "w", "m", "n", ","].map {
+            let command = UIKeyCommand(input: $0, modifierFlags: .command, action: #selector(KeyListener.passToMac(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+        private static let usages: [String: UInt8] = ["q": 0x14, "w": 0x1a, "m": 0x10, "n": 0x11, ",": 0x36]
+
+        @objc fileprivate func passToMac(_ command: UIKeyCommand) {
+            guard let input = command.input, let key = input.first, let usage = Self.usages[input] else { return }
+            // iOS may have given the key as a press too: once is enough.
+            guard !HardwareKeys.isHeld(usage), !HardwareKeys.keyJustPressed else { return }
+            if HardwareKeys.commandHeld { Keys.type(key) } else { Keys.chord(Keys.command, key) }
+        }
+
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             let rest = HardwareKeys.send(presses, down: true)
             if !rest.isEmpty { super.pressesBegan(rest, with: event) }
@@ -126,6 +143,8 @@ enum Keys {
     static let left: UInt16 = 105
     static let right: UInt16 = 106
     static let down: UInt16 = 108
+    static let space: UInt16 = 57
+    static let five: UInt16 = 6
     private static let letters: [Character: UInt16] = [
         "q": 16, "w": 17, "e": 18, "r": 19, "t": 20, "y": 21, "u": 22, "i": 23, "o": 24, "p": 25,
         "a": 30, "s": 31, "d": 32, "f": 33, "g": 34, "h": 35, "j": 36, "k": 37, "l": 38,
@@ -242,6 +261,15 @@ final class AppSwitcher: ObservableObject {
         finish()
         StickyKeys.shared.releaseAll()
         Keys.chord(Keys.command, key)
+    }
+
+    /// Any other shortcut, from a button.
+    func shortcut(_ modifiers: [UInt16], _ key: UInt16) {
+        finish()
+        StickyKeys.shared.releaseAll()
+        for modifier in modifiers { henge_vm_key(modifier, 1) }
+        Keys.press(key)
+        for modifier in modifiers.reversed() { henge_vm_key(modifier, 0) }
     }
 
     /// The next window of the app in front (⌘-`).

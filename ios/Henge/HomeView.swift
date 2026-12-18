@@ -6,6 +6,8 @@ struct HomeView: View {
     @ObservedObject private var machines = Machines.shared
     @ObservedObject private var jit = JITCoordinator.shared
     @ObservedObject private var installer = Installer.shared
+    @ObservedObject private var updates = UpdateCheck.shared
+    @ObservedObject private var inbox = SharedInbox.shared
     @Binding var running: VirtualMac?
     @Binding var tab: RootView.Tab
     @State private var picking = false
@@ -86,12 +88,19 @@ struct HomeView: View {
         }
         if installer.busy {
             Button { tab = .install } label: {
-                NoticeRow(symbol: "arrow.down.circle.fill", text: "Installing \(installer.machineName)…", trailing: "See")
+                NoticeRow(symbol: "arrow.down.circle.fill", text: L("Installing %@…", installer.machineName), trailing: L("See"))
             }
+        }
+        if let note = inbox.note { NoticeRow(symbol: "tray.and.arrow.down.fill", text: note) }
+        if let found = updates.build {
+            Link(destination: found.url) { NoticeRow(symbol: "arrow.down.app.fill", text: found.text, trailing: L("See")) }
+        }
+        if let found = updates.upstream {
+            Link(destination: found.url) { NoticeRow(symbol: "sparkles", text: found.text, trailing: L("See")) }
         }
         if let name = machines.importing {
             NoticeRow(symbol: "square.and.arrow.down.fill",
-                      text: machines.unpacked > 0 ? String(format: "Unpacking %@'s disk… %.0f%%", name, machines.unpacked * 100) : "Bringing in \(name)…")
+                      text: machines.unpacked > 0 ? L("Unpacking %@'s disk… %.0f%%", name, machines.unpacked * 100) : L("Bringing in %@…", name))
         }
         if let error = machines.lastError {
             NoticeRow(symbol: "exclamationmark.triangle.fill", text: error, tint: Desk.bad)
@@ -150,9 +159,9 @@ extension VirtualMac {
     }
 
     var lastUsedText: String {
-        guard let lastUsed else { return "Never" }
-        if Calendar.current.isDateInToday(lastUsed) { return "Today" }
-        if Calendar.current.isDateInYesterday(lastUsed) { return "Yesterday" }
+        guard let lastUsed else { return L("Never") }
+        if Calendar.current.isDateInToday(lastUsed) { return L("Today") }
+        if Calendar.current.isDateInYesterday(lastUsed) { return L("Yesterday") }
         return lastUsed.formatted(.dateTime.month(.abbreviated).day())
     }
 
@@ -249,7 +258,7 @@ private struct FactTile: View {
     let value: String
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 13)).foregroundStyle(Desk.dim).lineLimit(1).minimumScaleFactor(0.7)
+            Text(L(title)).font(.system(size: 13)).foregroundStyle(Desk.dim).lineLimit(1).minimumScaleFactor(0.7)
             Text(value).font(.system(size: 21, weight: .bold)).foregroundStyle(Desk.text).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

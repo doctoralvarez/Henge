@@ -103,7 +103,7 @@ struct InstallView: View {
             .padding(.horizontal, 17)
             .padding(.vertical, 10)
             if let note = Device.memoryNote(ramGB) {
-                Text(note)
+                Text(L(note))
                     .font(.system(size: 13))
                     .foregroundStyle(Desk.dim)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,7 +124,7 @@ struct InstallView: View {
         .buttonStyle(DeskButtonStyle(enabled: jitReady && !Device.chipTooOld))
         .disabled(!jitReady || Device.chipTooOld)
         .padding(.top, 20)
-        Text(Device.chipTooOld ? Device.chipTooOldText : jitReady ? "Keep Henge open and the \(Device.name) plugged in. Needs about \(ByteText.string(UInt64(Installer.spaceNeeded(release)))) free."
+        Text(Device.chipTooOld ? Device.chipTooOldText : jitReady ? L("Keep Henge open and the %@ plugged in. Needs about %@ free.", Device.name, ByteText.string(UInt64(Installer.spaceNeeded(release))))
                                 : JITBootstrap.lastFailure ?? "Turn on JIT first. \(jit.automaticDescription)")
             .font(.system(size: 13))
             .foregroundStyle(Desk.dim)
@@ -150,7 +150,7 @@ struct InstallView: View {
                 } else {
                     Text("\(ByteText.string(UInt64(r.bytes))) download").font(.system(size: 13)).foregroundStyle(Desk.dim)
                 }
-                Text(r.note).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                Text(L(r.note)).font(.system(size: 13)).foregroundStyle(Desk.dim)
             }
             Spacer()
             if release == r { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Desk.accentLight) }
@@ -190,7 +190,7 @@ struct InstallView: View {
         let elapsed = Date().timeIntervalSince(stageStarted)
         guard stageSeen == stage, fraction > 0.03, fraction < 1, elapsed > 10 else { return nil }
         let minutes = Int((elapsed / fraction * (1 - fraction) / 60).rounded(.up))
-        return minutes <= 1 ? "About a minute left in this step" : "About \(minutes) minutes left in this step"
+        return minutes <= 1 ? L("About a minute left in this step") : L("About %lld minutes left in this step", minutes)
     }
 
     @ViewBuilder private var progress: some View {
@@ -206,7 +206,7 @@ struct InstallView: View {
                 Text("\(Int(fraction * 100))%")
                     .font(.system(size: 66, weight: .bold))
                     .monospacedDigit()
-                Text(timeLeft ?? "Step \(stage + 1) of \(Self.stages.count)")
+                Text(timeLeft ?? L("Step %lld of %lld", stage + 1, Self.stages.count))
                     .font(.system(size: 15))
                     .foregroundStyle(Desk.dim)
                     .padding(.top, 2)
@@ -231,7 +231,7 @@ struct InstallView: View {
         VStack(spacing: 0) {
             ForEach(Array(Self.stages.enumerated()), id: \.offset) { i, title in
                 HStack {
-                    Text(title)
+                    Text(L(title))
                         .font(.system(size: 16, weight: i == stage ? .semibold : .regular))
                         .foregroundStyle(i > stage ? Desk.faint : Desk.text)
                     Spacer()

@@ -41,7 +41,7 @@ struct MacSettingsView: View {
                     Stepper("Memory", value: Binding(get: { mac.ramMB / 1024 }, set: { mac.ramMB = $0 * 1024; save() }), in: Device.memoryChoices)
                         .font(.system(size: 16))
                     if let note = Device.memoryNote(mac.ramMB / 1024) {
-                        Text(note).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                        Text(L(note)).font(.system(size: 13)).foregroundStyle(Desk.dim)
                     }
                 }
                 .padding(17)
@@ -68,7 +68,7 @@ struct MacSettingsView: View {
                     })) {
                         Text("Report this \(Device.name)").font(.system(size: 16))
                     }
-                    Text("The Mac says it is \(Device.marketingName)\(Device.chipName.map { " with the \($0) chip" } ?? ""). Changes apply the next time this Mac starts.")
+                    Text("The Mac says it is \(Device.marketingName)\(Device.chipName.map { L(" with the %@ chip", $0) } ?? ""). Changes apply the next time this Mac starts.")
                         .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     if mac.reportHostIdentity == true {
                         Toggle(isOn: Binding(get: { mac.reportHostModelID ?? false }, set: { mac.reportHostModelID = $0; save() })) {
@@ -201,7 +201,7 @@ struct MacSettingsView: View {
                             Text("16:9").tag("wide")
                         }
                         .pickerStyle(.segmented)
-                        Text("\(mac.screen.width) × \(mac.screen.height). \(Device.isPad ? "Performance renders about 30% fewer pixels. " : "")Changes apply the next time this Mac starts.")
+                        Text("\(mac.screen.width) × \(mac.screen.height). \(Device.isPad ? L("Performance renders about 30% fewer pixels.") + " " : "")Changes apply the next time this Mac starts.")
                             .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     }
                     .padding(17)
@@ -301,7 +301,7 @@ struct MacSettingsView: View {
 
     private func identityField(title: String, text: Binding<String>, monospaced: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Desk.dim)
+            Text(L(title)).font(.system(size: 12)).foregroundStyle(Desk.dim)
             TextField(title, text: text)
                 .font(.system(size: 15, design: monospaced ? .monospaced : .default))
                 .textInputAutocapitalization(.characters)
@@ -317,7 +317,7 @@ struct MacSettingsView: View {
     private func row(_ title: String, symbol: String?, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).font(.system(size: 16)).foregroundStyle(tint)
+                Text(L(title)).font(.system(size: 16)).foregroundStyle(tint)
                 Spacer()
                 if let symbol { Image(systemName: symbol).foregroundStyle(tint) }
             }

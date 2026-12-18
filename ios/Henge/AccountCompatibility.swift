@@ -30,7 +30,7 @@ enum AccountCompatibility {
 
     This Mac keeps its own identity, generated from its own ECID. Nothing here reads or reuses \
     this device's serial number, Apple Account, iCloud data or Keychain, so a lockout inside \
-    the Mac does not affect the Apple Account signed in on this \(Device.name).
+    the Mac does not affect the Apple Account signed in on this %@.
     """
 
     static var isAccepted: Bool {
@@ -55,7 +55,7 @@ struct AccountCompatibilitySheet: View {
                     Label("This can get your Apple Account banned", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.orange)
-                    Text(AccountCompatibility.warning)
+                    Text(L(AccountCompatibility.warning, Device.name))
                         .font(.system(size: 15))
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -18,21 +18,27 @@ struct SettingsView: View {
     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
     @AppStorage(InstantResume.key) private var instantResume = false
     @AppStorage(BackgroundKeeper.key) private var keepRunning = true
+    @AppStorage(MacMonitor.noticesKey) private var notices = true
+    @AppStorage(MacMonitor.activityKey) private var liveActivity = true
+    @AppStorage(MacMonitor.buildKey) private var buildMode = false
+    @AppStorage(HardwareKeys.switchKey) private var optionTab = true
+    @AppStorage(UpdateCheck.key) private var updateCheck = true
+    @ObservedObject private var updates = UpdateCheck.shared
     @AppStorage(BackgroundKeeper.locationKey) private var keepRunningLocation = false
     @AppStorage(MacAppsFeature.key) private var macApps = false
 
     /// The second footer paragraph: how you click, given the selected input mode.
     private var inputDescription: String {
         if inputMode == .touchscreen {
-            return "Tap to click once. Tap then hold to begin dragging. Quickly tap with two fingers to right-click."
+            return L("Tap to click once. Tap then hold to begin dragging. Quickly tap with two fingers to right-click.")
         }
         switch volumeMode {
         case .delayHold:
-            return "Delay hold waits to see if you're holding or just clicking the volume button, which results in all clicks being ~0.5s long."
+            return L("Delay hold waits to see if you're holding or just clicking the volume button, which results in all clicks being ~0.5s long.")
         case .tapThenDrag:
-            return "Tap then drag waits to see if you're holding or just clicking the volume button, but it unconditionally sends a single click regardless of whether you tap or hold, which results in shorter clicks at the cost of sending a click before holding."
+            return L("Tap then drag waits to see if you're holding or just clicking the volume button, but it unconditionally sends a single click regardless of whether you tap or hold, which results in shorter clicks at the cost of sending a click before holding.")
         case .intercept:
-            return "Activates the camera in order to intercept volume keys properly. This causes the volume keys to behave in the same way a mouse's buttons do, but it causes higher temperatures, as the camera is always on."
+            return L("Activates the camera in order to intercept volume keys properly. This causes the volume keys to behave in the same way a mouse's buttons do, but it causes higher temperatures, as the camera is always on.")
         }
     }
 
@@ -40,11 +46,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("JIT") {
-                    LabeledContent("Status", value: JITBootstrap.ready ? "On" : "Off")
+                    LabeledContent("Status", value: JITBootstrap.ready ? L("On") : L("Off"))
                     Picker("Method", selection: $jit.method) {
                         ForEach(JITMethod.allCases) { Text($0.title).tag($0) }
                     }
-                    Text(jit.method == .automatic ? jit.automaticDescription : "Henge uses \(jit.method.title).")
+                    Text(jit.method == .automatic ? jit.automaticDescription : L("Henge uses %@.", jit.method.title))
                         .font(.footnote).foregroundStyle(.secondary)
                     Button("Set up JIT") { jit.showSetup = true }
                     Toggle("Turn on JIT when Henge opens", isOn: $jitAtLaunch)
@@ -52,16 +58,23 @@ struct SettingsView: View {
                         Text("Henge connects LocalDevVPN first when it is off, and comes back.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    LabeledContent("Code region", value: "\(JITBootstrap.jitBytes >> 20) MB, claimed once per launch")
+                    LabeledContent("Code region", value: L("%lld MB, claimed once per launch", Int(JITBootstrap.jitBytes >> 20)))
                 }
                 .listRowBackground(Desk.card)
                 Section("Memory") {
-                    LabeledContent("Extra memory", value: Entitlements.increasedMemory ? "On" : "Off")
+                    LabeledContent("Extra memory", value: Entitlements.increasedMemory ? L("On") : L("Off"))
                     LabeledContent("Henge's limit", value: ByteText.string(UInt64(Entitlements.memoryLimitAtLaunch)))
                     LabeledContent("Free for Henge", value: ByteText.string(UInt64(henge_available_memory())))
                     Text(Entitlements.increasedMemory
                          ? "A Mac's memory is kept out of this limit once JIT is on. If iOS refuses that, it uses free storage instead."
                          : "This install isn't signed with the increased memory limit entitlement. Reinstall Henge with a certificate that has it. Export your Mac first if the reinstall replaces the app's data.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .listRowBackground(Desk.card)
+                Section("Session controls") {
+                    NavigationLink("Choose and arrange the buttons") { SessionToolbarEditor() }
+                    Toggle("⌥ Tab switches apps on the Mac", isOn: $optionTab)
+                    Text("With a keyboard attached. iPadOS keeps ⌘ Tab for itself, so ⌥ Tab stands in for it: hold ⌥ and press Tab as you would with ⌘. ⌃⌥Q is ⌘Q on the Mac.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
@@ -133,6 +146,14 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
+                Section("While a Mac runs") {
+                    Toggle("Build mode", isOn: $buildMode)
+                    Toggle("Live Activity", isOn: $liveActivity)
+                    Toggle("Notifications", isOn: $notices)
+                    Text("Build mode shows the Mac's screen at 8 frames a second and has macOS draw at 30 Hz, for long work such as compiling. The Live Activity needs Henge installed with its app extensions. Notifications come when the Mac turns off, the device gets hot or Henge is short of memory, if Henge isn't in front. Applies the next time a Mac starts; build mode can also be changed from the session's controls.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .listRowBackground(Desk.card)
                 Section("Instant Resume") {
                     Toggle("Resume where you left off", isOn: $instantResume)
                     Text("When you leave Henge, the running Mac is saved to storage, and opening it again picks up where it was in a few seconds, even after iOS closes Henge. The save is about the size of the Mac's memory in use, compressed. The Mac pauses while Henge is in the background, so its sound stops. Experimental.")
@@ -151,6 +172,17 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     Text("System follows the \(Device.name)'s Light or Dark setting. Henge stays dark while a Mac is running.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .listRowBackground(Desk.card)
+                Section("New versions") {
+                    Toggle("Check once a day", isOn: $updateCheck)
+                    Button(updates.checking ? "Checking…" : "Check now") { updates.check() }.disabled(updates.checking)
+                    if let found = updates.build { Link(found.text, destination: found.url) }
+                    if let found = updates.upstream { Link(found.text, destination: found.url) }
+                    if let error = updates.lastError { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                    Button("Copy the SideStore source") { UIPasteboard.general.string = UpdateCheck.source }
+                    Text("Asks GitHub about this build and the official Henge. Add the source in SideStore, Sources, to get new builds there.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)

@@ -15,6 +15,11 @@ void hv_share_set_clipboard(const char *text);
 int hv_share_clipboard_delivered(void);
 /* What the guest last copied, once: a malloc'd string, or NULL if nothing is new. */
 char *hv_share_take_clipboard(void);
+/* The same for a picture, as a PNG file's bytes. hv_share_image_seen is -1 with a helper too old for pictures. */
+void hv_share_set_image(const void *png, size_t len);
+int hv_share_image_delivered(void);
+void *hv_share_take_image(size_t *len);
+long hv_share_image_seen(void);
 /* Seconds since the helper in macOS was last heard from, or -1 if it never has been. */
 long hv_share_agent_seen(void);
 

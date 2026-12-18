@@ -48,6 +48,8 @@ struct SessionView: View {
     @State private var helperRunning = false
     @ObservedObject private var paster = PasteToMac.shared
     @ObservedObject private var switcher = AppSwitcher.shared
+    @ObservedObject private var toolbar = SessionToolbar.shared
+    @ObservedObject private var monitor = MacMonitor.shared
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
     @Environment(\.scenePhase) private var scenePhase
 
@@ -223,6 +225,7 @@ struct SessionView: View {
             HardwareKeys.releaseAll()
             HardwareMouse.shared.stop()
             BackgroundKeeper.shared.end()
+            MacMonitor.shared.stopped(unexpected: false)
             VolumeClicks.shared.stop()
         }
         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
@@ -306,23 +309,7 @@ struct SessionView: View {
 
     @ViewBuilder private func uprightControls(_ layout: Layout) -> some View {
         if !typing && !controlsHidden {
-            HStack(spacing: 0) {
-                tool("eye.slash", "Hide controls") { hideControls() }
-                Spacer(minLength: 0)
-                tool("keyboard", "Keyboard") { typing = true }
-                Spacer(minLength: 0)
-                pasteTool(tint: Desk.text)
-                Spacer(minLength: 0)
-                switchTool(tint: Desk.text)
-                Spacer(minLength: 0)
-                quitTool(tint: Desk.text)
-                Spacer(minLength: 0)
-                tool("plus.magnifyingglass", "Zoom in") { zoomed = true }
-                Spacer(minLength: 0)
-                tool("info.circle", "Details") { showDetails = true }
-                Spacer(minLength: 0)
-                tool("power", "Shut down", tint: Desk.bad) { stopTapped() }
-            }
+            barButtons(width: layout.pad.width - 24, upright: true)
             .padding(.horizontal, 12)
             .frame(width: layout.pad.width, height: 54)
             .background(Desk.card, in: Capsule())
@@ -366,12 +353,52 @@ struct SessionView: View {
     }
 
     private func hint(_ strong: String, _ rest: String) -> some View {
-        (Text(strong).foregroundColor(Desk.dim).fontWeight(.semibold) + Text(" \(rest)").foregroundColor(Desk.faint))
+        (Text(L(strong)).foregroundColor(Desk.dim).fontWeight(.semibold) + Text(" " + L(rest)).foregroundColor(Desk.faint))
             .font(.system(size: 15))
     }
 
+    private func barX(_ layout: Layout, width: CGFloat) -> CGFloat {
+        switch toolbar.place {
+        case .top, .bottom: return layout.touch.midX
+        case .topLeading: return layout.insets.leading + 16 + width / 2
+        case .topTrailing: return layout.touch.width - layout.insets.trailing - 16 - width / 2
+        }
+    }
+
+    /// The buttons chosen in Settings. More of them than fit scroll.
+    @ViewBuilder private func barButtons(width: CGFloat, upright: Bool) -> some View {
+        let tint: Color = upright ? Desk.text : .white
+        if CGFloat(toolbar.tools.count) * 44 <= width + 1 {
+            HStack(spacing: 0) {
+                ForEach(toolbar.tools) { barButton($0, tint: tint).frame(maxWidth: .infinity) }
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) { ForEach(toolbar.tools) { barButton($0, tint: tint).frame(width: 44) } }
+            }
+        }
+    }
+
+    @ViewBuilder private func barButton(_ kind: SessionTool, tint: Color) -> some View {
+        switch kind {
+        case .hide: tool(kind.symbol, kind.title, tint: tint) { hideControls() }
+        case .keyboard: tool(kind.symbol, kind.title, tint: tint) { typing.toggle() }
+        case .paste: pasteTool(tint: tint)
+        case .apps: switchTool(tint: tint)
+        case .quit: quitTool(tint: tint)
+        case .zoom: tool(zoomed ? "minus.magnifyingglass" : kind.symbol, zoomed ? L("Zoom out") : L("Zoom in"), tint: zoomed ? Desk.accentLight : tint) { zoomed.toggle() }
+        case .build: tool(MacMonitor.buildMode ? "hammer.fill" : kind.symbol, kind.title, tint: MacMonitor.buildMode ? Desk.accentLight : tint) { monitor.setBuildMode(!MacMonitor.buildMode) }
+        case .spotlight: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.command], Keys.space) }
+        case .missionControl: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.control], Keys.up) }
+        case .screenshot: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.shift, Keys.command], Keys.five) }
+        case .forceQuit: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.option, Keys.command], Keys.escape) }
+        case .details: tool(kind.symbol, kind.title, tint: tint) { showDetails = true }
+        case .power: tool(kind.symbol, kind.title, tint: Desk.bad) { stopTapped() }
+        }
+    }
+
     private func pasteTool(tint: Color) -> some View {
-        tool(paster.busy ? "ellipsis" : "doc.on.clipboard", "Paste into the Mac", tint: tint) { paster.paste() }
+        tool(paster.busy ? "ellipsis" : "doc.on.clipboard", L("Paste into the Mac"), tint: tint) { paster.paste() }
     }
 
     /// A tap is ⌘-Tab; holding the button offers the other ways to move around.
@@ -411,7 +438,7 @@ struct SessionView: View {
 
     /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
     private func noticeY(_ layout: Layout, top: CGFloat) -> CGFloat {
-        guard layout.fillsPhone, !controlsHidden else { return top + 40 }
+        guard layout.fillsPhone, !controlsHidden, toolbar.place != .bottom || typing else { return top + 40 }
         if let barY = layout.barY { return barY < layout.touch.midY ? max(barY + 60, top + 40) : top + 40 }
         return layout.touch.width > layout.touch.height || typing ? top + 94 : top + 40
     }
@@ -445,28 +472,24 @@ struct SessionView: View {
     @ViewBuilder private func floatingControls(_ layout: Layout) -> some View {
         let landscape = layout.touch.width > layout.touch.height
         let top = layout.insets.top + (landscape ? 8 : 6)
-        let pill = HStack(spacing: 4) {
-            tool("eye.slash", "Hide controls", tint: .white) { hideControls() }
-            tool("keyboard", "Keyboard", tint: .white) { typing.toggle() }
-            pasteTool(tint: .white)
-            switchTool(tint: .white)
-            quitTool(tint: .white)
-            tool(zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", zoomed ? "Zoom out" : "Zoom in", tint: zoomed ? Desk.accentLight : .white) { zoomed.toggle() }
-            tool("info.circle", "Details", tint: .white) { showDetails = true }
-            Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 22).padding(.horizontal, 4)
-            tool("power", "Shut down", tint: Desk.bad) { stopTapped() }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 50)
-        .deskGlass(in: Capsule())
+        let room = layout.touch.width - layout.insets.leading - layout.insets.trailing - 32
+        // About what the buttons take; a bar that doesn't fit scrolls.
+        let width = min(CGFloat(toolbar.tools.count) * 48 + 16, room)
+        let x = barX(layout, width: width)
+        let pill = barButtons(width: width - 16, upright: false)
+            .padding(.horizontal, 8)
+            .frame(width: width, height: 50)
+            .deskGlass(in: Capsule())
         if controlsHidden {
             EmptyView()
+        } else if toolbar.place == .bottom && !typing {
+            pill.position(x: x, y: layout.touch.height - layout.insets.bottom - 34)
         } else if let barY = layout.barY {
-            pill.position(x: layout.touch.midX, y: barY)
+            pill.position(x: x, y: barY)
         } else if landscape || typing {
-            pill.position(x: layout.touch.midX, y: top + 25)
+            pill.position(x: x, y: top + 25)
         } else {
-            pill.position(x: layout.touch.midX, y: layout.touch.height - layout.insets.bottom - 34)
+            pill.position(x: x, y: layout.touch.height - layout.insets.bottom - 34)
         }
         if zoomed { zoomMap(layout) }
     }
@@ -536,10 +559,10 @@ struct SessionView: View {
 
     private var phase: String {
         switch state {
-        case 0: return error == nil ? "Starting…" : "Not started"
-        case 1: return userCode ? "macOS is running" : "Booting"
-        case 3: return "Finishing shutdown…"
-        default: return "Stopped (\(String(cString: henge_vm_exit_reason())))"
+        case 0: return error == nil ? L("Starting…") : L("Not started")
+        case 1: return userCode ? L("macOS is running") : L("Booting")
+        case 3: return L("Finishing shutdown…")
+        default: return L("Stopped (%@)", String(cString: henge_vm_exit_reason()))
         }
     }
 
@@ -547,10 +570,10 @@ struct SessionView: View {
         NavigationStack {
             List {
                 Section(phase) {
-                    LabeledContent("CPUs on", value: "\(cpusOn) of \(cpus)")
-                    LabeledContent("Temperature", value: Self.thermalLabel(thermalState))
+                    LabeledContent("CPUs on", value: "\(cpusOn)/\(cpus)")
+                    LabeledContent("Temperature", value: L(Self.thermalLabel(thermalState)))
                     LabeledContent("Translated blocks", value: String(format: "%.1f M/s", blocksPerSecond / 1e6))
-                    LabeledContent("Network frames", value: "\(framesOut) out, \(framesIn) in")
+                    LabeledContent("Network frames", value: L("%lld out, %lld in", Int(framesOut), Int(framesIn)))
                     LabeledContent("Up", value: "\(Int(Date().timeIntervalSince(started))) s")
                 }
                 Section("Display") {
@@ -573,14 +596,31 @@ struct SessionView: View {
                     Text("The Mac supplies a small pointer image. Enlarging it can look blurry; 1× is the sharpest on an iPad. Scroll speed changes apply immediately.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("Build mode") {
+                    Toggle("Build mode", isOn: Binding(get: { MacMonitor.buildMode }, set: { monitor.setBuildMode($0) }))
+                    Text("For long work such as compiling: the Mac's screen is shown at 8 frames a second, and macOS draws at 30 Hz from its next start. The device stays cooler, and the processors are left to the work.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Sharing") {
-                    LabeledContent("Clipboard and folder", value: helperRunning ? "On" : "Not set up")
+                    LabeledContent("Clipboard and folder", value: helperRunning ? L("On") : L("Not set up"))
                     if !helperRunning {
                         Button("Type the Set Up Command") {
                             showDetails = false
                             Task {
                                 try? await Task.sleep(nanoseconds: 600_000_000)
                                 await Sharing.typeSetUpCommand()
+                            }
+                        }
+                    }
+                    if helperRunning {
+                        LabeledContent("Pictures", value: henge_share_image_seen() >= 0 ? L("On") : L("Set up again to turn on"))
+                        if henge_share_image_seen() < 0 {
+                            Button("Type the Set Up Command") {
+                                showDetails = false
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 600_000_000)
+                                    await Sharing.typeSetUpCommand()
+                                }
                             }
                         }
                     }
@@ -655,7 +695,7 @@ struct SessionView: View {
         let ram = GuestMemory.prepare(mac)
         HengeLog.log("session", "available memory \(henge_available_memory() >> 20) MB")
         guard ram >= 1024 else {
-            error = "There is not room for this Mac's memory: it needs a few GB of free storage."
+            error = L("There is not room for this Mac's memory: it needs a few GB of free storage.")
             return
         }
         var buffer = [CChar](repeating: 0, count: 256)
@@ -709,6 +749,7 @@ struct SessionView: View {
         var used = mac
         used.lastUsed = started
         Machines.shared.update(used)
+        MacMonitor.shared.begin(used, started: started)
         var lastBlocks = henge_vm_blocks()
         var lastTime = Date()
         var lastGPUFrames = henge_vm_gpu_frames()
@@ -744,12 +785,15 @@ struct SessionView: View {
                 HardwareKeys.releaseAll()
                 HardwareMouse.shared.stop()
                 UIApplication.shared.isIdleTimerDisabled = false
+                let outcome = henge_vm_exit_outcome()
+                MacMonitor.shared.stopped(unexpected: ![HENGE_VM_OUTCOME_SHUTDOWN, HENGE_VM_OUTCOME_RESTART, HENGE_VM_OUTCOME_HOST_STOP].contains { Int32($0.rawValue) == outcome })
                 HengeLog.log("session", "showing stopped Mac: \(String(cString: henge_vm_exit_reason()))")
                 if henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) && henge_vm_can_start() != 0 {
                     bootAttempt += 1
                 }
                 break
             }
+            MacMonitor.shared.tick(heat: heat)
             tick += 1
             if tick % 10 == 0 {
                 let gpuFrames = henge_vm_gpu_frames()
@@ -780,10 +824,10 @@ struct SessionView: View {
         StickyKeys.shared.releaseAll()
         guard henge_vm_power_button(1) != 0 else {
             _ = henge_vm_power_button(0)
-            paster.show("This Mac isn't listening to its power button. Use the Apple menu, Shut Down.")
+            paster.show(L("This Mac isn't listening to its power button. Use the Apple menu, Shut Down."))
             return
         }
-        paster.show("Asked macOS to shut down. If it asks you, choose Shut Down there.")
+        paster.show(L("Asked macOS to shut down. If it asks you, choose Shut Down there."))
         Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             _ = henge_vm_power_button(0)

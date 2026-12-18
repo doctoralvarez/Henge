@@ -86,18 +86,57 @@ static void followDevice(void) {
     }
 }
 
-// The Mac's clipboard goes to the device, unless the app that copied it marked it as secret.
+// The same for pictures, on a thread and a lane of their own.
+static void followImages(void) {
+    unsigned long seq = 0;
+    for (BOOL first = YES;; first = NO) {
+        @autoreleasepool {
+            int status = 0;
+            unsigned long now = seq;
+            NSData *body = request(@"GET", [NSString stringWithFormat:@"/.henge/image?since=%lu", first ? ULONG_MAX >> 1 : seq], nil, &status, &now);
+            if (!body || status == 404) { // not reachable, or a Henge without pictures
+                sleep(status == 404 ? 60 : 5);
+                continue;
+            }
+            BOOL news = !first && status == 200 && now != seq && body.length;
+            seq = now;
+            if (!news) continue;
+            NSImage *image = [[NSImage alloc] initWithData:body];
+            if (!image) continue;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSPasteboard *board = NSPasteboard.generalPasteboard;
+                [board clearContents];
+                [board setData:body forType:NSPasteboardTypePNG];
+                NSData *tiff = image.TIFFRepresentation; // for apps that take nothing else
+                if (tiff) [board setData:tiff forType:NSPasteboardTypeTIFF];
+                lastChange = board.changeCount;
+            });
+        }
+    }
+}
+
+// The Mac's clipboard goes to the device, unless the app that copied it marked it as secret. Text if it has any, else
+// a picture. Files copied in the Finder are neither: their icon is not what was meant.
 static void checkClipboard(void) {
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     if (board.changeCount == lastChange) return;
     lastChange = board.changeCount;
     if ([board.types containsObject:@"org.nspasteboard.ConcealedType"]) return;
-    NSString *text = [board stringForType:NSPasteboardTypeString];
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *path = @"/.henge/clipboard";
+    NSData *data = [[board stringForType:NSPasteboardTypeString] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length && ![board.types containsObject:NSPasteboardTypeFileURL]) {
+        path = @"/.henge/image";
+        data = [board dataForType:NSPasteboardTypePNG];
+        if (!data.length) {
+            NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+            if (tiff.length) data = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        if (data.length > 64u << 20) data = nil;
+    }
     if (!data.length) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         int status = 0;
-        request(@"PUT", @"/.henge/clipboard", data, &status, NULL);
+        request(@"PUT", path, data, &status, NULL);
     });
 }
 
@@ -122,6 +161,7 @@ int main(void) {
     @autoreleasepool {
         lastChange = NSPasteboard.generalPasteboard.changeCount;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followImages(); });
         keepMounted();
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
         [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];

@@ -46,6 +46,12 @@ static unsigned long device_seq; /* starts at the time, so it is past what a hel
 static unsigned long device_ack; /* the newest the helper has taken: it asks for what comes after it */
 static char *guest_clip; /* the guest's, until the device takes it */
 static time_t agent_seen;
+/* Pictures (PNG) have a lane of their own, so a helper from before them goes on working with text alone. */
+#define IMAGE_MAX (64u << 20)
+static char *device_image, *guest_image;
+static size_t device_image_len, guest_image_len;
+static unsigned long image_seq, image_ack;
+static time_t image_seen;
 
 void hv_share_set_clipboard(const char *text) {
     pthread_mutex_lock(&clip_mu);
@@ -54,6 +60,41 @@ void hv_share_set_clipboard(const char *text) {
     device_seq++;
     pthread_cond_broadcast(&clip_cond);
     pthread_mutex_unlock(&clip_mu);
+}
+
+void hv_share_set_image(const void *png, size_t len) {
+    char *copy = len && len <= IMAGE_MAX ? malloc(len) : NULL;
+    if (!copy) return;
+    memcpy(copy, png, len);
+    pthread_mutex_lock(&clip_mu);
+    free(device_image);
+    device_image = copy, device_image_len = len;
+    image_seq++;
+    pthread_cond_broadcast(&clip_cond);
+    pthread_mutex_unlock(&clip_mu);
+}
+
+int hv_share_image_delivered(void) {
+    pthread_mutex_lock(&clip_mu);
+    int delivered = image_ack == image_seq;
+    pthread_mutex_unlock(&clip_mu);
+    return delivered;
+}
+
+void *hv_share_take_image(size_t *len) {
+    pthread_mutex_lock(&clip_mu);
+    char *png = guest_image;
+    *len = guest_image_len;
+    guest_image = NULL, guest_image_len = 0;
+    pthread_mutex_unlock(&clip_mu);
+    return png;
+}
+
+long hv_share_image_seen(void) {
+    pthread_mutex_lock(&clip_mu);
+    long ago = image_seen ? (long)(time(NULL) - image_seen) : -1;
+    pthread_mutex_unlock(&clip_mu);
+    return ago;
 }
 
 int hv_share_clipboard_delivered(void) {
@@ -242,13 +283,13 @@ static int body_discard(Conn *c, Request *r) {
     }
 }
 
-static char *body_small(Conn *c, Request *r, size_t *len) {
+static char *body_upto(Conn *c, Request *r, size_t *len, size_t most) {
     Text t = {0};
     char piece[16384];
     body_ready(c, r);
     for (;;) {
         ssize_t got = body_read(c, r, piece, sizeof piece);
-        if (got < 0 || t.len + (size_t)got > SMALL_BODY_MAX) {
+        if (got < 0 || t.len + (size_t)got > most) {
             free(t.s);
             return NULL;
         }
@@ -259,6 +300,8 @@ static char *body_small(Conn *c, Request *r, size_t *len) {
     *len = t.len;
     return t.s;
 }
+
+static char *body_small(Conn *c, Request *r, size_t *len) { return body_upto(c, r, len, SMALL_BODY_MAX); }
 
 static int respond(Conn *c, Request *r, int status, const char *reason, const char *headers, const char *body, size_t len) {
     char head[2048];
@@ -725,6 +768,51 @@ static int clipboard_put(Conn *c, Request *r) {
     return respond_empty(c, r, 204, "No Content");
 }
 
+/* As clipboard_get, for pictures. */
+static int image_get(Conn *c, Request *r) {
+    if (body_discard(c, r) != 0) return -1;
+    const char *q = strstr(r->query, "since=");
+    unsigned long since = q ? strtoul(q + 6, NULL, 10) : 0;
+    struct timespec until;
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    until.tv_sec = now.tv_sec + 25;
+    until.tv_nsec = now.tv_usec * 1000;
+    char headers[96];
+    pthread_mutex_lock(&clip_mu);
+    image_seen = time(NULL);
+    if (since > image_seq) {
+        unsigned long start = device_image && image_ack < image_seq ? image_seq - 1 : image_seq;
+        pthread_mutex_unlock(&clip_mu);
+        snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\n", start);
+        return respond(c, r, 204, "No Content", headers, NULL, 0);
+    }
+    if (since > image_ack) image_ack = since;
+    while (image_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
+    image_seen = time(NULL);
+    unsigned long seq = image_seq;
+    size_t len = device_image_len;
+    char *png = seq > since && device_image ? malloc(len) : NULL;
+    if (png) memcpy(png, device_image, len);
+    pthread_mutex_unlock(&clip_mu);
+    snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\n%s", seq, png ? "Content-Type: image/png\r\n" : "");
+    int rc = png ? respond(c, r, 200, "OK", headers, png, len) : respond(c, r, 204, "No Content", headers, NULL, 0);
+    free(png);
+    return rc;
+}
+
+static int image_put(Conn *c, Request *r) {
+    size_t len = 0;
+    char *png = body_upto(c, r, &len, IMAGE_MAX);
+    if (!png) return -1;
+    pthread_mutex_lock(&clip_mu);
+    free(guest_image);
+    guest_image = png, guest_image_len = len;
+    image_seen = time(NULL);
+    pthread_mutex_unlock(&clip_mu);
+    return respond_empty(c, r, 204, "No Content");
+}
+
 static int serve_henge(Conn *c, Request *r) {
     const char *what = r->path + strlen("/.henge/");
     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
@@ -739,6 +827,8 @@ static int serve_henge(Conn *c, Request *r) {
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
+    if (!strcmp(what, "image") && !strcmp(r->method, "GET")) return image_get(c, r);
+    if (!strcmp(what, "image") && !strcmp(r->method, "PUT")) return image_put(c, r);
     if (body_discard(c, r) != 0) return -1;
     return respond_empty(c, r, 404, "Not Found");
 }
@@ -916,7 +1006,7 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
     }
     chmod(socket_path, 0600);
     pthread_mutex_lock(&clip_mu);
-    device_seq = device_ack = (unsigned long)time(NULL);
+    device_seq = device_ack = image_seq = image_ack = (unsigned long)time(NULL);
     pthread_mutex_unlock(&clip_mu);
     pthread_t t;
     pthread_create(&t, NULL, listener, (void *)(intptr_t)server);

@@ -435,6 +435,10 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 }
 void henge_share_set_clipboard(const char *text) { hv_share_set_clipboard(text); }
 int henge_share_clipboard_delivered(void) { return hv_share_clipboard_delivered(); }
+void henge_share_set_image(const void *png, size_t len) { hv_share_set_image(png, len); }
+int henge_share_image_delivered(void) { return hv_share_image_delivered(); }
+void *henge_share_take_image(size_t *len) { return hv_share_take_image(len); }
+long henge_share_image_seen(void) { return hv_share_image_seen(); }
 char *henge_share_take_clipboard(void) { return hv_share_take_clipboard(); }
 long henge_share_agent_seen(void) { return hv_share_agent_seen(); }
 
@@ -499,6 +503,7 @@ void henge_vm_set_display_layer(void *layer) {
        Main-thread layer detachment need not wait for disk/GPU teardown. */
     hv_vm_set_display_layer(layer);
 }
+void henge_vm_set_frame_cap(int fps) { hv_pvg_metal_set_frame_cap(fps); }
 uint64_t henge_vm_gpu_frames(void) {
     if (!lock_running()) return 0;
     uint64_t result = hv_vm_gpu_frames();

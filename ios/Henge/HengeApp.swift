@@ -20,6 +20,7 @@ struct HengeApp: App {
         JITBootstrap.installTrapGuard()
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
         Machines.shared.collectImports()
+        MacMonitor.endLeftovers()
         // The display question: does this iOS have Apple's paravirtualized graphics at all?
         for path in ["/System/Library/Frameworks/ParavirtualizedGraphics.framework/ParavirtualizedGraphics",
                      "/System/Library/PrivateFrameworks/ParavirtualizedGraphics.framework/ParavirtualizedGraphics"] {
@@ -30,7 +31,10 @@ struct HengeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .onOpenURL { url in HengeLog.log("app", "opened with \(url.absoluteString)") } // henge:// back from LocalDevVPN
+                .onOpenURL { url in
+                    HengeLog.log("app", "opened with \(url.isFileURL ? url.lastPathComponent : url.absoluteString)")
+                    if url.isFileURL { SharedInbox.shared.receive(url) } // else henge:// back from LocalDevVPN
+                }
         }
     }
 }
@@ -71,6 +75,7 @@ struct RootView: View {
             guard scenePhase == .active else { return }
             machines.collectImports()
             jit.enableAtLaunchIfAsked()
+            UpdateCheck.shared.checkIfDue()
             // StikDebug can launch Henge before it attaches. A task also runs
             // on the first appearance, when there may be no phase change.
             for _ in 0..<100 {

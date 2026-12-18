@@ -69,6 +69,7 @@ void hv_pvg_lite_set_display_state(HvPvgLite *p, const void *in, size_t len);
 void hv_pvg_lite_debug(HvPvgLite *p, FILE *f);
 void hv_pvg_metal_quiesce(HvPvgMetal *m);
 void hv_pvg_metal_set_gpu(HvPvgMetal *m, int on);
+void hv_pvg_metal_set_frame_cap(int fps);
 size_t hv_pvg_metal_display_state(HvPvgMetal *m, void *out, size_t cap);
 void hv_pvg_metal_set_display_state(HvPvgMetal *m, const void *in, size_t len);
 

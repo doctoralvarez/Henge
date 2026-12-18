@@ -22,6 +22,10 @@ on:
         type: choice
         options: [github, github-macos-26, own-mac]
         default: github
+      publish:
+        description: Make a release of it and offer it in the SideStore source
+        type: boolean
+        default: false
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -32,6 +36,8 @@ env:
 
 jobs:
   build:
+    permissions:
+      contents: write # only used when publishing
     # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
     # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
     # runner. Table: https://github.com/actions/runner-images#available-images
@@ -78,7 +84,9 @@ jobs:
 
       - name: Test the clipboard
         working-directory: Henge
-        run: make test-share-clipboard test-power-button
+        run: |
+          make test-share-clipboard test-power-button
+          python3 tools/check_strings.py
 
       - name: Check out Husk
         uses: actions/checkout@v4
@@ -161,3 +169,25 @@ jobs:
           name: Henge-tipa-${{ github.sha }}
           path: ~/Desktop/Henge.tipa
           if-no-files-found: error
+
+      - name: Publish for SideStore
+        if: inputs.publish
+        working-directory: Henge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IPA="$HOME/Desktop/Henge.ipa"
+          V=$(plutil -extract CFBundleShortVersionString raw ios/Henge/Info.plist) B=$(plutil -extract CFBundleVersion raw ios/Henge/Info.plist)
+          TAG="v$V-$B"
+          awk -v h="## $V ($B)" '$0==h{on=1;next} /^## /{on=0} on' CHANGELOG.md > /tmp/notes.md
+          gh release create "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Henge $V ($B), unofficial fork" --notes-file /tmp/notes.md
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Henge.ipa"
+          rm -rf /tmp/source && mkdir /tmp/source
+          git fetch --depth 1 origin sidestore && git show FETCH_HEAD:source.json > /tmp/source/source.json || true
+          python3 tools/sidestore_source.py "$IPA" "$URL" /tmp/source/source.json
+          cd /tmp/source
+          git init -q -b sidestore
+          git add source.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Henge $V ($B)"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" sidestore

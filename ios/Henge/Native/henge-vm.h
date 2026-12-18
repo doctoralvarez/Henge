@@ -79,6 +79,10 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
 void henge_share_set_clipboard(const char *text);
 int henge_share_clipboard_delivered(void); /* 1 once the helper in macOS has taken the clipboard last set */
 char *henge_share_take_clipboard(void);
+void henge_share_set_image(const void *png, size_t len);
+int henge_share_image_delivered(void);
+void *henge_share_take_image(size_t *len); /* malloc'd, or NULL */
+long henge_share_image_seen(void);
 long henge_share_agent_seen(void);
 
 /* The size macOS is told its screen is. Before henge_vm_boot. */
@@ -123,6 +127,7 @@ int henge_vm_snapshot(uint8_t *bgra, int width, int height);
 /// Where the Mac's GPU frames go: a CAMetalLayer. Keep it alive while the machine runs.
 void henge_vm_set_display_layer(void *layer);
 /// How many frames have gone to it.
+void henge_vm_set_frame_cap(int fps); /* frames a second shown at most; 0 for all */
 uint64_t henge_vm_gpu_frames(void);
 int henge_vm_boot_display(const uint8_t **pixels, int *width, int *height, int *stride);
 void henge_vm_free_display(const uint8_t *pixels);

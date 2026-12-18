@@ -130,12 +130,12 @@ final class JITCoordinator: ObservableObject {
 
     var automaticDescription: String {
         switch resolvedMethod {
-        case .stikDebug: return "StikDebug is installed, so Henge will open it."
-        case .trollStore: return "TrollStore is installed, so Henge will ask it to enable JIT."
-        case .jailbreak: return "This device is jailbroken, so JIT comes from the jailbreak's Allow JIT in Apps setting."
+        case .stikDebug: return L("StikDebug is installed, so Henge will open it.")
+        case .trollStore: return L("TrollStore is installed, so Henge will ask it to enable JIT.")
+        case .jailbreak: return L("This device is jailbroken, so JIT comes from the jailbreak's Allow JIT in Apps setting.")
         default: return hasPairing
-            ? "Henge will use its paired built-in helper."
-            : "StikDebug, TrollStore and a jailbreak were not found, so Henge will use its built-in helper."
+            ? L("Henge will use its paired built-in helper.")
+            : L("StikDebug, TrollStore and a jailbreak were not found, so Henge will use its built-in helper.")
         }
     }
 
