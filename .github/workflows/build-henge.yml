@@ -42,6 +42,22 @@ jobs:
       # StikJIT.xcframework (vendored in Husk's repo, comes with checkout),
       # libhusk_rppairing.a (scripts/build_rppairing_ios.sh) and the
       # libslirp/glib/intl/pcre2 static libs (scripts/build_ios.sh).
+      # The image's default Xcode 27.1 has an iOS SDK whose NSURL.h includes a header it doesn't ship
+      # (Foundation/NSURLHandle.h), so take the newest installed release whose SDK is whole.
+      - name: Choose Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          for x in $(ls -d /Applications/Xcode_2[0-9]*.app | grep -vi beta | sort -rV); do
+            [ -L "$x" ] && continue
+            h="$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/Foundation.framework/Headers"
+            [ -f "$h/NSURL.h" ] || continue
+            if grep -q 'NSURLHandle.h' "$h/NSURL.h" && [ ! -f "$h/NSURLHandle.h" ]; then echo "skipping $x"; continue; fi
+            sudo xcode-select -s "$x/Contents/Developer"
+            echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+            break
+          done
+          xcode-select -p; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
+
       # A grow that damages a disk must never reach an IPA: check it on a real APFS disk first.
       - name: Test growing a disk
         working-directory: Henge
@@ -107,6 +123,11 @@ jobs:
       - name: Package Henge.ipa
         working-directory: Henge
         run: zsh ios/scripts/package_ipa.sh
+
+      - name: Show the build log if packaging failed
+        if: failure()
+        working-directory: Henge
+        run: grep -nE -B12 -A6 "error:" ios/build/DerivedData.buildlog | cut -c1-600 | tail -150 || true
 
       - name: Upload Henge.ipa
         uses: actions/upload-artifact@v4
