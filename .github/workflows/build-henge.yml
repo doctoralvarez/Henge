@@ -20,7 +20,7 @@ on:
       runner:
         description: Where to build
         type: choice
-        options: [github, own-mac]
+        options: [github, github-macos-26, own-mac]
         default: github
 
 env:
@@ -36,10 +36,20 @@ jobs:
     # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
     # runner. Table: https://github.com/actions/runner-images#available-images
     # own-mac: a Mac of the owner's, registered as a runner of this repo with the label `henge`.
-    runs-on: ${{ fromJSON(inputs.runner == 'own-mac' && '["self-hosted","macOS","henge"]' || '"xcode-27"') }}
+    runs-on: ${{ fromJSON(inputs.runner == 'own-mac' && '["self-hosted","macOS","henge"]' || inputs.runner == 'github-macos-26' && '"macos-26"' || '"xcode-27"') }}
     timeout-minutes: ${{ inputs.runner == 'own-mac' && 600 || 120 }}
 
     steps:
+      # For when no xcode-27 machine is free. Henge uses iOS 27's SDK.
+      - name: Choose Xcode 27
+        if: inputs.runner == 'github-macos-26'
+        run: |
+          sw_vers; ls -d /Applications/Xcode*.app
+          x=$(ls -d /Applications/Xcode*27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          [ -n "$x" ] || { echo "::error::This image has no Xcode 27"; exit 1; }
+          sudo xcode-select -s "$x/Contents/Developer"
+          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
+
       - name: Check this Mac has what the build needs
         if: inputs.runner == 'own-mac'
         run: |
