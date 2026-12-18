@@ -8,7 +8,16 @@ IMG="$T/disk.img"
 DEV=""
 attach() { DEV=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse "$IMG" | awk 'NR==1{print $1}')
   for _ in $(seq 30); do [ -e /Volumes/GrowMain/a ] && [ -e /Volumes/GrowTail/b ] && return 0; sleep 1; done; return 1; }
-detach() { hdiutil detach "$DEV" -force || { sleep 5; hdiutil detach "$DEV" -force; } || { sleep 10; hdiutil detach "$DEV" -force; }; DEV=""; }
+# Unmounted and ejected properly, as a Mac that shuts down: pulled out by force just after a resize, a disk can come
+# back with the size it had before it.
+detach() {
+  sync
+  for _ in $(seq 30); do
+    if diskutil unmountDisk "$DEV" && diskutil eject "$DEV"; then DEV=""; return 0; fi
+    sleep 2
+  done
+  return 1
+}
 trap '[ -n "$DEV" ] && hdiutil detach "$DEV" -force; rm -rf "$T"' EXIT
 
 mkfile -n 3g "$IMG"
@@ -34,6 +43,7 @@ diskutil apfs resizeContainer "${DEV}s$PART" 0
 # Look again from a fresh attach, as after restarting the Mac: the size df gives right after a live resize is stale.
 detach
 attach
+diskutil list "$DEV"
 SIZE=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerSize raw -)
 [ "$SIZE" -ge 7000000000 ]
 [ "$(df -g /Volumes/GrowMain | awk 'NR==2{print $2}')" -ge 6 ]
