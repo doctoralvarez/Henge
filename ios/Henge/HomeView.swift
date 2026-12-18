@@ -12,6 +12,9 @@ struct HomeView: View {
     @State private var jitReady = JITBootstrap.ready
     @State private var chosen: UUID?
     @State private var showMacApps = false
+    @State private var diskFree: Int64? // what macOS has left on the Mac on show; nil if it can't be read
+
+    private struct DiskFreeKey: Equatable { let mac: UUID, bytes: Int64, running: Bool }
     @AppStorage(MacAppsFeature.key) private var macApps = false
 
     /// The Mac on show: the one picked, or the one used last.
@@ -29,8 +32,16 @@ struct HomeView: View {
                         MacHero(mac: mac, jitReady: jitReady, start: { running = mac }, turnOnJIT: { jit.enable() },
                                 jitNote: jitReady ? nil : (JITBootstrap.lastFailure ?? jit.automaticDescription))
                         HStack(spacing: 10) {
-                            FactTile(title: "Disk", value: ByteText.string(UInt64(max(mac.bytesUsed, 0))))
+                            FactTile(title: "Disk used", value: ByteText.string(UInt64(max(mac.bytesUsed, 0))))
+                            FactTile(title: "Free on the Mac", value: diskFree.map { ByteText.string($0) } ?? "–")
                             FactTile(title: "Last used", value: mac.lastUsedText)
+                        }
+                        .task(id: DiskFreeKey(mac: mac.id, bytes: mac.diskBytes, running: running != nil)) {
+                            // Read again whenever a session ends, off the main thread. Not during one: the Mac is busy with it.
+                            guard running == nil else { return }
+                            let path = mac.disk.path
+                            let free = await Task.detached(priority: .utility) { MacDiskSpace.freeBytes(path: path) }.value
+                            if !Task.isCancelled { diskFree = free }
                         }
                         others(besides: mac)
                     } else {
@@ -238,7 +249,7 @@ private struct FactTile: View {
     let value: String
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 13)).foregroundStyle(Desk.dim)
+            Text(title).font(.system(size: 13)).foregroundStyle(Desk.dim).lineLimit(1).minimumScaleFactor(0.7)
             Text(value).font(.system(size: 21, weight: .bold)).foregroundStyle(Desk.text).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

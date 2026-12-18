@@ -50,4 +50,21 @@ SIZE=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerSiz
 [ "$(shasum -a 256 < /Volumes/GrowMain/a)" = "$SUM_A" ]
 diskutil verifyVolume /Volumes/GrowMain
 detach
+# The free space Henge shows, read from the image alone, is what macOS says it is (to 1%: unmounting writes a little).
+check_free() {
+  attach
+  WANT=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerFree raw -)
+  detach
+  GOT=$(build/test_disk_growth "$IMG")
+  DIFF=$((GOT > WANT ? GOT - WANT : WANT - GOT))
+  echo "free: macOS $WANT, Henge $GOT"
+  [ "$WANT" -gt 0 ] && [ $((DIFF * 100)) -le "$WANT" ]
+}
+check_free
+attach
+dd if=/dev/urandom of=/Volumes/GrowMain/c bs=1m count=1500
+detach
+BEFORE=$GOT
+check_free
+[ $((BEFORE - GOT)) -ge 1500000000 ] # and it goes down as the Mac fills up
 echo "disk growth on APFS ok"

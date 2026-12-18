@@ -103,8 +103,8 @@ struct GPT {
     /// The disk's size as the table has it: its backup header is the last sector.
     var diskBytes: Int64 { (Self.u64(header, 32) + 1) * sector }
 
-    private static func u32(_ b: [UInt8], _ o: Int) -> UInt32 { (0..<4).reduce(UInt32(0)) { $0 | UInt32(b[o + $1]) << (8 * $1) } }
-    private static func u64(_ b: [UInt8], _ o: Int) -> Int64 { Int64(bitPattern: (0..<8).reduce(UInt64(0)) { $0 | UInt64(b[o + $1]) << (8 * $1) }) }
+    static func u32(_ b: [UInt8], _ o: Int) -> UInt32 { (0..<4).reduce(UInt32(0)) { $0 | UInt32(b[o + $1]) << (8 * $1) } }
+    static func u64(_ b: [UInt8], _ o: Int) -> Int64 { Int64(bitPattern: (0..<8).reduce(UInt64(0)) { $0 | UInt64(b[o + $1]) << (8 * $1) }) }
     private static func put32(_ b: inout [UInt8], _ o: Int, _ v: UInt32) { for i in 0..<4 { b[o + i] = UInt8(truncatingIfNeeded: v >> (8 * i)) } }
     private static func put64(_ b: inout [UInt8], _ o: Int, _ v: Int64) { for i in 0..<8 { b[o + i] = UInt8(truncatingIfNeeded: UInt64(bitPattern: v) >> (8 * i)) } }
 
@@ -245,5 +245,80 @@ struct GPT {
             Self.put32(&mbr, 446 + 12, UInt32(min(last, 0xFFFF_FFFF)))
             try Self.pwrite(fd, mbr, at: 0)
         }
+    }
+}
+
+/// How much room macOS has left, read from the disk image without starting the Mac: APFS keeps a count of its container's
+/// free blocks in the space manager, which the newest checkpoint points at. It is what diskutil calls Container Free
+/// Space. Every block used here has its checksum checked, and anything unexpected gives nil, not a guess.
+enum MacDiskSpace {
+    static func freeBytes(path: String) -> Int64? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard let gpt = try? GPT.read(fd: fd, diskBytes: nil),
+              let container = gpt.entries.filter({ $0.type == GPT.appleAPFS }).max(by: { $0.last - $0.first < $1.last - $1.first })
+        else { return nil }
+        return containerFree(fd: fd, start: container.first * gpt.sector, length: (container.last - container.first + 1) * gpt.sector)
+    }
+
+    private static let superblockType: UInt32 = 1, spaceManagerType: UInt32 = 5, checkpointMapType: UInt32 = 0xc
+
+    private static func containerFree(fd: Int32, start: Int64, length: Int64) -> Int64? {
+        guard let head = try? GPT.pread(fd, 4096, at: start), isSuperblock(head) else { return nil }
+        let size = Int(GPT.u32(head, 36)), descriptors = GPT.u32(head, 104), base = GPT.u64(head, 112)
+        // The high bit says the checkpoint area is in pieces, found through a tree. macOS's own installs don't have that.
+        guard size >= 4096, size <= 65536, size & (size - 1) == 0, descriptors > 0, descriptors < 65536 else { return nil }
+
+        func block(_ at: Int64, count: Int = 1) -> [UInt8]? {
+            guard at > 0, count > 0, at < length / Int64(size) - Int64(count) else { return nil }
+            return try? GPT.pread(fd, size * count, at: start + at * Int64(size))
+        }
+
+        // The newest whole superblock in the checkpoint area.
+        var newest: [UInt8]?
+        for i in 0..<Int64(descriptors) {
+            guard let b = block(base + i), isSuperblock(b), GPT.u64(b, 16) > (newest.map { GPT.u64($0, 16) } ?? -1), checks(b) else { continue }
+            newest = b
+        }
+        guard let sb = newest else { return nil }
+        let spaceManager = GPT.u64(sb, 152), index = Int64(GPT.u32(sb, 136)), count = Int64(GPT.u32(sb, 140))
+        guard count <= Int64(descriptors) else { return nil }
+
+        // Its checkpoint's maps say where the space manager was written.
+        for i in 0..<count {
+            guard let map = block(base + (index + i) % Int64(descriptors)), GPT.u32(map, 24) & 0xffff == checkpointMapType, checks(map) else { continue }
+            let entries = Int(GPT.u32(map, 36))
+            guard 40 + entries * 40 <= size else { return nil }
+            for e in 0..<entries where GPT.u64(map, 40 + e * 40 + 24) == spaceManager {
+                let o = 40 + e * 40, bytes = Int(GPT.u32(map, o + 8))
+                guard bytes >= size, bytes % size == 0, bytes <= 64 << 20,
+                      let sm = block(GPT.u64(map, o + 32), count: bytes / size),
+                      GPT.u32(sm, 24) & 0xffff == spaceManagerType, checks(sm) else { return nil }
+                let free = GPT.u64(sm, 72), total = GPT.u64(sm, 48)
+                guard free >= 0, total > 0, free <= total, total <= length / Int64(size) else { return nil }
+                return free * Int64(size)
+            }
+        }
+        return nil
+    }
+
+    private static func isSuperblock(_ b: [UInt8]) -> Bool {
+        b[32..<36] == ArraySlice(Array("NXSB".utf8)) && GPT.u32(b, 24) & 0xffff == superblockType
+    }
+
+    /// APFS's checksum of an object: a Fletcher-64 of everything after it, kept in its first eight bytes.
+    private static func checks(_ b: [UInt8]) -> Bool {
+        let m: UInt64 = 0xffff_ffff
+        var a: UInt64 = 0, c: UInt64 = 0
+        b.withUnsafeBytes { raw in
+            for at in stride(from: 8, to: raw.count, by: 4) {
+                a = (a + UInt64(UInt32(littleEndian: raw.load(fromByteOffset: at, as: UInt32.self)))) % m
+                c = (c + a) % m
+            }
+        }
+        let low = m - (a + c) % m
+        let high = m - (a + low) % m
+        return UInt64(bitPattern: GPT.u64(b, 0)) == high << 32 | low
     }
 }

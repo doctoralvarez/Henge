@@ -8,6 +8,12 @@ struct DiskGrowthTests {
             do { print(try DiskGrowth.grow(path: CommandLine.arguments[1], to: gib << 30)) } catch { print("failed: \(error)"); exit(1) }
             return
         }
+        // `test_disk_growth <image>` prints the free space of its largest APFS container, in bytes.
+        if CommandLine.arguments.count == 2 {
+            guard let free = MacDiskSpace.freeBytes(path: CommandLine.arguments[1]) else { print("unknown"); exit(1) }
+            print(free)
+            return
+        }
         let gib: Int64 = 1 << 30
 
         // The list matches the install-time picker (64/128/256/512 GiB). A 64 GiB Mac is offered the three larger sizes,
