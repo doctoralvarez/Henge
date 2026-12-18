@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.5 (106)
+
+- A button in the session's controls quits the app in front on the Mac (⌘-Q, which on a keyboard quits Henge). Hold it to
+  close only the window or tab (⌘-W).
+
 ## 0.3.4 (105)
 
 - The power button in the session's controls offers Shut Down macOS, which presses the Mac's own power button so macOS

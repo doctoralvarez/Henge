@@ -237,6 +237,13 @@ final class AppSwitcher: ObservableObject {
         open = false
     }
 
+    /// A shortcut with ⌘ that iPadOS takes for itself on a keyboard, such as ⌘-Q, which would quit Henge.
+    func command(_ key: Character) {
+        finish()
+        StickyKeys.shared.releaseAll()
+        Keys.chord(Keys.command, key)
+    }
+
     /// The next window of the app in front (⌘-`).
     func nextWindow() {
         finish()

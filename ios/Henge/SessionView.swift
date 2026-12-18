@@ -305,20 +305,22 @@ struct SessionView: View {
         if !typing && !controlsHidden {
             HStack {
                 tool("eye.slash", "Hide controls") { hideControls() }
-                Spacer()
+                Spacer(minLength: 0)
                 tool("keyboard", "Keyboard") { typing = true }
-                Spacer()
+                Spacer(minLength: 0)
                 pasteTool(tint: Desk.text)
-                Spacer()
+                Spacer(minLength: 0)
                 switchTool(tint: Desk.text)
-                Spacer()
+                Spacer(minLength: 0)
+                quitTool(tint: Desk.text)
+                Spacer(minLength: 0)
                 tool("plus.magnifyingglass", "Zoom in") { zoomed = true }
-                Spacer()
+                Spacer(minLength: 0)
                 tool("info.circle", "Details") { showDetails = true }
-                Spacer()
+                Spacer(minLength: 0)
                 tool("power", "Shut down", tint: Desk.bad) { stopTapped() }
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 12)
             .frame(width: layout.pad.width, height: 54)
             .background(Desk.card, in: Capsule())
             .overlay(Capsule().stroke(Desk.hairline, lineWidth: 0.5))
@@ -379,12 +381,29 @@ struct SessionView: View {
             Image(systemName: "rectangle.on.rectangle")
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(switcher.open ? Desk.accentLight : tint)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 32, maxWidth: 44, minHeight: 44, maxHeight: 44)
                 .contentShape(Rectangle())
         } primaryAction: {
             if !HardwareMouse.shared.ownsTap(on: "Switch apps") { switcher.next() }
         }
         .accessibilityLabel("Switch apps on the Mac")
+    }
+
+    /// A tap is ⌘-Q; holding the button offers closing only the window.
+    private func quitTool(tint: Color) -> some View {
+        Menu {
+            Button("Close Window or Tab (⌘W)") { switcher.command("w") }
+            Button("Quit App (⌘Q)") { switcher.command("q") }
+        } label: {
+            Image(systemName: "xmark.square")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(minWidth: 32, maxWidth: 44, minHeight: 44, maxHeight: 44)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            if !HardwareMouse.shared.ownsTap(on: "Quit app") { switcher.command("q") }
+        }
+        .accessibilityLabel("Quit the app in front on the Mac")
     }
 
     /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
@@ -412,7 +431,7 @@ struct SessionView: View {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 44, height: 44)
+                .frame(minWidth: 32, maxWidth: 44, minHeight: 44, maxHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
@@ -428,6 +447,7 @@ struct SessionView: View {
             tool("keyboard", "Keyboard", tint: .white) { typing.toggle() }
             pasteTool(tint: .white)
             switchTool(tint: .white)
+            quitTool(tint: .white)
             tool(zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", zoomed ? "Zoom out" : "Zoom in", tint: zoomed ? Desk.accentLight : .white) { zoomed.toggle() }
             tool("info.circle", "Details", tint: .white) { showDetails = true }
             Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 22).padding(.horizontal, 4)
