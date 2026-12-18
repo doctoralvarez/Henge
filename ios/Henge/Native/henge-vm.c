@@ -360,6 +360,13 @@ void henge_vm_stop(void) {
     pthread_rwlock_unlock(&api_lock);
 }
 
+int henge_vm_power_button(int down) {
+    if (!lock_running()) return 0;
+    int listening = hv_vm_power_button(down);
+    pthread_rwlock_unlock(&api_lock);
+    return listening;
+}
+
 long henge_vm_balloon(long target_mb) {
     if (!lock_running()) return -1;
     HvVmapple *b = hv_vm_board();

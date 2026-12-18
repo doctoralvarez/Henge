@@ -113,7 +113,8 @@ final class PasteToMac: ObservableObject {
         return true
     }
 
-    private func show(_ text: String) {
+    /// A few words over the Mac's screen for a moment.
+    func show(_ text: String) {
         note = text
         noteCount += 1
         let mine = noteCount

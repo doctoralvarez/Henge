@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.4 (105)
+
+- The power button in the session's controls offers Shut Down macOS, which presses the Mac's own power button so macOS
+  closes its apps and saves first. Turning the Mac off at once is still there, as Turn Off Now.
+
 ## 0.3.3 (104)
 
 - A click of a physical trackpad or mouse no longer presses the session's controls as well as the Mac: with iPadOS's

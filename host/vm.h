@@ -79,6 +79,9 @@ void hv_vm_cpu_qos(void);
 int hv_vm_run_cpu0(void);
 /* Stop at the next block; the CPUs' threads end. */
 void hv_vm_stop(void);
+/* The Mac's power button, down or up. Returns 1 if the guest listens to it. macOS takes a press as a request to shut
+   down, and may ask the person using it first. */
+int hv_vm_power_button(int down);
 /* Instant resume (see snapshot.h). hv_vm_pause stops every CPU at a block boundary and quiets the devices (disk
    requests finished, the GPU's own memory copied back into the guest's, sound stopped), keeping the machine whole:
    0, or -1 if it stopped for good instead (shut down, or a CPU stopped it at the same moment). A machine whose CPU 0

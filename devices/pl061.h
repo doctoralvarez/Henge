@@ -17,5 +17,7 @@ typedef struct HvPl061 {
 
 HvPl061 *hv_pl061_create(HvMachine *m, HvGic *gic, uint64_t pa, int intid);
 void hv_pl061_set_input(HvPl061 *g, int pin, int level);
+/* 1 if the guest has asked for interrupts from this pin. */
+int hv_pl061_listening(HvPl061 *g, int pin);
 
 #endif

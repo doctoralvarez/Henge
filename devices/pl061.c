@@ -1,10 +1,14 @@
 #include "pl061.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 
 /* Register behaviour from QEMU's hw/gpio/pl061.c (Arm PrimeCell PL061). */
 
 static const uint8_t pl061_id[12] = {0x00, 0x00, 0x00, 0x00, 0x61, 0x10, 0x04, 0x00, 0x0d, 0xf0, 0x05, 0xb1};
+
+/* The guest's CPUs and the host's button. Not in HvPl061, whose size saved Macs are checked against. */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void update(HvPl061 *g) {
     /* Input pins follow the host's levels (pulled down when not driven). */
@@ -21,9 +25,7 @@ static void update(HvPl061 *g) {
     hv_gicv3_set_irq(g->gic, g->intid, (g->istate & g->im) != 0);
 }
 
-static uint64_t pl061_read(void *opaque, uint64_t off, unsigned size) {
-    (void)size;
-    HvPl061 *g = opaque;
+static uint64_t read_reg(HvPl061 *g, uint64_t off) {
     if (off < 0x400) return g->data & (off >> 2); /* address bits 9..2 mask the data */
     switch (off) {
     case 0x400: return g->dir;
@@ -40,9 +42,7 @@ static uint64_t pl061_read(void *opaque, uint64_t off, unsigned size) {
     }
 }
 
-static void pl061_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
-    (void)size;
-    HvPl061 *g = opaque;
+static void write_reg(HvPl061 *g, uint64_t off, uint64_t v) {
     if (off < 0x400) {
         uint8_t mask = (uint8_t)((off >> 2) & g->dir);
         g->data = (uint8_t)((g->data & ~mask) | (v & mask));
@@ -62,10 +62,36 @@ static void pl061_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     update(g);
 }
 
+static uint64_t pl061_read(void *opaque, uint64_t off, unsigned size) {
+    (void)size;
+    HvPl061 *g = opaque;
+    pthread_mutex_lock(&lock);
+    uint64_t v = read_reg(g, off);
+    pthread_mutex_unlock(&lock);
+    return v;
+}
+
+static void pl061_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+    (void)size;
+    HvPl061 *g = opaque;
+    pthread_mutex_lock(&lock);
+    write_reg(g, off, v);
+    pthread_mutex_unlock(&lock);
+}
+
+int hv_pl061_listening(HvPl061 *g, int pin) {
+    pthread_mutex_lock(&lock);
+    int on = (g->im >> pin) & 1;
+    pthread_mutex_unlock(&lock);
+    return on;
+}
+
 void hv_pl061_set_input(HvPl061 *g, int pin, int level) {
+    pthread_mutex_lock(&lock);
     if (level) g->input |= (uint8_t)(1u << pin);
     else g->input &= (uint8_t)~(1u << pin);
     update(g);
+    pthread_mutex_unlock(&lock);
 }
 
 HvPl061 *hv_pl061_create(HvMachine *m, HvGic *gic, uint64_t pa, int intid) {

@@ -51,7 +51,7 @@ jobs:
 
       - name: Test the clipboard
         working-directory: Henge
-        run: make test-share-clipboard
+        run: make test-share-clipboard test-power-button
 
       - name: Check out Husk
         uses: actions/checkout@v4

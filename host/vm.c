@@ -662,6 +662,14 @@ void hv_vm_stop(void) {
     hv_machine_halt(&m, HV_HALT_HOST);
 }
 
+int hv_vm_power_button(int down) {
+    const int pin = 3; /* where vmapple has it */
+    int listening = hv_pl061_listening(board.gpio, pin);
+    if (down) fprintf(stderr, "henge: power button pressed (%s)\n", listening ? "macOS listens to it" : "macOS does not listen to it");
+    hv_pl061_set_input(board.gpio, pin, down);
+    return listening;
+}
+
 /* macOS's virtio mouse driver drops BTN_RIGHT, so the right button is a Control-click, with the right
    Control. The USB keyboard is read every 10 ms and the click goes over virtio, so Control goes down
    50 ms before the click and comes up 50 ms after it. The waits run on a serial queue that the pointer's

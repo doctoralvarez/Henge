@@ -179,9 +179,10 @@ struct SessionView: View {
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showDetails) { details }
         .confirmationDialog("Shut down \(mac.name)?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Shut Down", role: .destructive) { finish() }
+            Button("Shut Down macOS") { askToShutDown() }
+            Button("Turn Off Now", role: .destructive) { finish() }
         } message: {
-            Text("This turns the Mac off at once. Anything not saved on it is lost.")
+            Text("Shut Down macOS lets the Mac close its apps and save first. Turn Off Now is like pulling its plug: anything not saved is lost, and apps you had closed may open again.")
         }
         .onChange(of: zoomed) { on in
             zoomFollowing?.cancel()
@@ -748,6 +749,22 @@ struct SessionView: View {
 
     private func stopTapped() {
         if state == 1 { confirmStop = true } else { close() }
+    }
+
+    /// Presses the Mac's power button, as a person would. macOS shuts down by itself from there, and may ask first.
+    private func askToShutDown() {
+        AppSwitcher.shared.finish()
+        StickyKeys.shared.releaseAll()
+        guard henge_vm_power_button(1) != 0 else {
+            _ = henge_vm_power_button(0)
+            paster.show("This Mac isn't listening to its power button. Use the Apple menu, Shut Down.")
+            return
+        }
+        paster.show("Asked macOS to shut down. If it asks you, choose Shut Down there.")
+        Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            _ = henge_vm_power_button(0)
+        }
     }
 
     private func finish() {

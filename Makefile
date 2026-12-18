@@ -290,6 +290,14 @@ test-share-clipboard: $(B)/test_share_clipboard
 	$(B)/test_share_clipboard
 .PHONY: test-share-clipboard
 
+# The power button macOS is asked to shut down with.
+$(B)/test_power_button: tests/test_power_button.c devices/pl061.c devices/pl061.h | $(B)
+	xcrun --sdk macosx clang -Wall -O1 -Icore -Ihost -Idevices tests/test_power_button.c devices/pl061.c -o $@
+
+test-power-button: $(B)/test_power_button
+	$(B)/test_power_button
+.PHONY: test-power-button
+
 # Which disk sizes a Mac is offered, and when growing is refused.
 $(B)/test_disk_growth: ios/Henge/DiskGrowth.swift tests/test_disk_growth.swift | $(B)
 	xcrun --sdk macosx swiftc $^ -o $@
