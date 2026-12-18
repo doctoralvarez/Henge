@@ -4,6 +4,12 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.7 (108)
+
+- The Mac keeps running while another app is in front (Settings, In the background). Henge plays silence so iOS doesn't
+  suspend it, and can follow the location as a second reason. iOS gives no GPU to an app in the background, so macOS
+  works on without drawing, and its screen comes back with Henge.
+
 ## 0.3.6 (107)
 
 - The Macs tab shows how much room macOS has left on its disk, next to what the disk takes on this device.

@@ -10,7 +10,8 @@ enum InstantResume {
     static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
 
     /// Saving and running on take turns on one queue, never on the main thread: a save takes a few seconds.
-    private static let queue = DispatchQueue(label: "henge.instant-resume", qos: .userInitiated)
+    /// BackgroundKeeper's stops take turns on it too.
+    static let queue = DispatchQueue(label: "henge.instant-resume", qos: .userInitiated)
 
     static func file(for mac: VirtualMac) -> URL { mac.directory.appendingPathComponent("resume.hsnap") }
 

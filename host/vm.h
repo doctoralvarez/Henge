@@ -91,6 +91,8 @@ int hv_vm_pause(void);
 int hv_vm_finish_pause(void);
 int hv_vm_paused(void);
 int hv_vm_continue(void);
+/* Paused only: whether the guest's drawing may use the host's GPU from here on. */
+void hv_vm_set_gpu(int on);
 int hv_vm_pause_clean(void); /* paused with no disk request in flight: it can be saved */
 uint64_t hv_vm_paused_counter(void); /* the guest's virtual counter when it paused */
 /* The counter to go on from after a pause or a restore made at wall_ns (CLOCK_REALTIME): see vm.c. */

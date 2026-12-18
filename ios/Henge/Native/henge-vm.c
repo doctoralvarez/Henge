@@ -219,6 +219,16 @@ int henge_vm_continue(void) {
     return r;
 }
 
+int henge_vm_set_away(int away, char *err, size_t errlen) {
+    if (henge_vm_pause(err, errlen) != 0) return -1;
+    pthread_rwlock_wrlock(&api_lock);
+    if (state == 4) hv_vm_set_gpu(!away);
+    pthread_rwlock_unlock(&api_lock);
+    if (henge_vm_continue() == 0) return 0;
+    snprintf(err, errlen, "The Mac could not run on.");
+    return -1;
+}
+
 static int boot_or_resume(const char *rom, const char *disk, const char *aux, uint64_t ecid, uint64_t seed, uint64_t ram_mb,
                           int cpus, const char *resume, const char *ident, char *err, size_t errlen) {
     { extern void hv_prof_ios_start(void); hv_prof_ios_start(); }

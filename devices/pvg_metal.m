@@ -147,6 +147,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
        GPU's completion handlers run in the order of commit. */
     _Atomic int inflight;
     _Atomic int stopping;
+    _Atomic int gpu_off; /* iOS takes the GPU from an app in the background: see hv_pvg_metal_set_gpu */
     dispatch_group_t completions;
     id<MTLCommandBuffer> last_cb;
     double encode_time, gpu_wait_time;
@@ -2049,6 +2050,10 @@ typedef struct {
     static int sync = -1; /* HV_PVG_SYNC: wait for the GPU after every batch */
     if (sync < 0) sync = getenv("HV_PVG_SYNC") != NULL;
     HvPvgLite *l = lite;
+    if (atomic_load(&gpu_off)) { /* nothing is in flight: the stamp goes back in order, and the drawing is let go */
+        if (complete) hv_pvg_lite_complete(l, ch, stamp);
+        return;
+    }
     atomic_fetch_add(&inflight, 1);
     dispatch_group_enter(completions);
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
@@ -2366,7 +2371,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
     /* screen_lock held */
     if (atomic_load(&stopping)) return;
     if (fresh) screen_requests++;
-    if (presenter_running || !layer || !screen_tex || drawable_retry_pending) return;
+    if (presenter_running || !layer || !screen_tex || drawable_retry_pending || atomic_load(&gpu_off)) return;
     if (drawable_retry_cooldown) {
         double delay = drawable_retry_cooldown - now_seconds();
         if (delay > 0) {
@@ -2428,7 +2433,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
 - (void)presentLoop {
     for (;;) @autoreleasepool {
         os_unfair_lock_lock(&screen_lock);
-        if (!screen_dirty || !layer) {
+        if (!screen_dirty || !layer || atomic_load(&gpu_off)) {
             presenter_running = NO;
             os_unfair_lock_unlock(&screen_lock);
             return;
@@ -2562,7 +2567,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
         // Serialize the final check and commit with set_layer: a switch that has
         // returned must not be followed by a commit to its old target.
         os_unfair_lock_lock(&screen_lock);
-        if (layer_generation == generation && layer == target) {
+        if (layer_generation == generation && layer == target && !atomic_load(&gpu_off)) {
             [cb presentDrawable:drawable];
             [cb commit];
             gpu_frames++;
@@ -2929,6 +2934,7 @@ void hv_pvg_metal_quiesce(HvPvgMetal *m) {
     @autoreleasepool {
         dispatch_sync(r->worker, ^{});
         dispatch_group_wait(r->completions, DISPATCH_TIME_FOREVER);
+        if (atomic_load(&r->gpu_off)) return; /* what the GPU held went to guest memory when it was turned off */
         dispatch_sync(r->worker, ^{
             id<MTLCommandBuffer> cb = nil;
             id<MTLBlitCommandEncoder> blit = nil;
@@ -2953,6 +2959,42 @@ void hv_pvg_metal_quiesce(HvPvgMetal *m) {
             fprintf(stderr, "hengevm: pvg-metal: quiesced, %u GPU-only objects copied to guest memory\n", copied);
         });
         dispatch_group_wait(r->completions, DISPATCH_TIME_FOREVER);
+    }
+}
+
+/* An iOS app in the background may not use the GPU: its command buffers fail, and after enough of them the queue is
+   shut for good. Off, with the CPUs stopped and after hv_pvg_metal_quiesce: the guest's work is still taken and its
+   stamps given back, so macOS never waits for a GPU that won't come, but nothing is drawn. On again: guest memory is the
+   truth, as after a restore, so everything is uploaded anew when it is next used. */
+void hv_pvg_metal_set_gpu(HvPvgMetal *m, int on) {
+    if (!m) return;
+    HvReplay *r = (__bridge HvReplay *)m;
+    @autoreleasepool {
+        if (!on) {
+            os_unfair_lock_lock(&r->screen_lock); /* not between the presenter's last check and its commit */
+            atomic_store(&r->gpu_off, 1);
+            os_unfair_lock_unlock(&r->screen_lock);
+            return;
+        }
+        dispatch_sync(r->worker, ^{
+            if (!atomic_load(&r->gpu_off)) return;
+            for (NSNumber *task in r->tasks) {
+                NSMutableDictionary<NSNumber *, HvObject *> *objs = r->tasks[task];
+                for (NSNumber *ref in objs) {
+                    HvObject *o = objs[ref];
+                    if (o->guest_backed) o->host_valid = NO, o->guest_stale = NO;
+                }
+            }
+            atomic_store(&r->gpu_off, 0);
+            if (r->on_screen) [r present:r->on_screen];
+        });
+        os_unfair_lock_lock(&r->screen_lock);
+        r->drawable_retry_pending = NO;
+        r->drawable_retry_deadline = r->drawable_retry_cooldown = 0;
+        r->layer_generation++;
+        r->screen_dirty = YES;
+        [r kickPresenter:YES];
+        os_unfair_lock_unlock(&r->screen_lock);
     }
 }
 

@@ -566,6 +566,10 @@ int hv_vm_paused(void) {
     return r;
 }
 
+void hv_vm_set_gpu(int on) {
+    if (hv_vm_paused()) hv_pvg_lite_set_gpu(board.pvg, on);
+}
+
 int hv_vm_continue(void) {
     pthread_mutex_lock(&pause_mu);
     int paused = pause_state == 2;

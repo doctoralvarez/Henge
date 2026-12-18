@@ -34,6 +34,9 @@ int henge_vm_suspend(const char *path, const char *ident, char *err, size_t errl
 int henge_vm_pause(char *err, size_t errlen);
 int henge_vm_save(const char *path, const char *ident, char *err, size_t errlen);
 int henge_vm_continue(void);
+/* Henge goes to the background (away 1) or comes back (0) with the Mac running: stops it for a moment, puts what only
+   the GPU held into the Mac's memory, and runs it on without the GPU (or with it again). 0 if done. */
+int henge_vm_set_away(int away, char *err, size_t errlen);
 int henge_vm_resume(const char *rom, const char *disk, const char *aux, uint64_t ecid, uint64_t seed, uint64_t ram_mb,
                     int cpus, const char *path, const char *ident, char *err, size_t errlen);
 int henge_vm_saved_ok(const char *path, const char *ident, uint64_t *bytes, int64_t *saved_at);

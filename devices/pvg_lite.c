@@ -870,6 +870,11 @@ void hv_pvg_lite_quiesce(HvPvgLite *p) {
     if (metal) hv_pvg_metal_quiesce(metal);
 }
 
+void hv_pvg_lite_set_gpu(HvPvgLite *p, int on) {
+    HvPvgMetal *metal = p ? atomic_load_explicit(&p->metal, memory_order_acquire) : NULL;
+    if (metal) hv_pvg_metal_set_gpu(metal, on);
+}
+
 size_t hv_pvg_lite_display_state(HvPvgLite *p, void *out, size_t cap) {
     HvPvgMetal *metal = p ? atomic_load_explicit(&p->metal, memory_order_acquire) : NULL;
     return metal ? hv_pvg_metal_display_state(metal, out, cap) : 0;

@@ -17,6 +17,8 @@ struct SettingsView: View {
     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
     @AppStorage(InstantResume.key) private var instantResume = false
+    @AppStorage(BackgroundKeeper.key) private var keepRunning = true
+    @AppStorage(BackgroundKeeper.locationKey) private var keepRunningLocation = false
     @AppStorage(MacAppsFeature.key) private var macApps = false
 
     /// The second footer paragraph: how you click, given the selected input mode.
@@ -121,6 +123,13 @@ struct SettingsView: View {
                     Text("A bigger code cache empties less often and takes more memory (about 1.75 times its size); Henge picks one by its memory limit: 1.5 GB where there is plenty, 512 MB where there is little. Applies the next time Henge opens. If JIT stops turning on, or a Mac closes Henge during setup, choose a smaller one.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Text("macOS draws a frame for every refresh: 30 Hz leaves the most of the emulated CPU to apps, at the cost of choppier animation; 60 Hz is smoother. Faster disk writes order them without waiting for a full sync; a sudden power loss could lose the last ones. Quicker wake keeps an idle CPU watching for work for 50 µs, at some battery cost. Superblocks let translated code run past conditional branches. Changes apply the next time a Mac starts.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .listRowBackground(Desk.card)
+                Section("In the background") {
+                    Toggle("Keep the Mac running", isOn: $keepRunning)
+                    if keepRunning { Toggle("Also use location", isOn: $keepRunningLocation) }
+                    Text("The Mac goes on working while you use another app: Henge plays silence so iOS doesn't pause it. Its screen isn't drawn until you are back. This uses more battery, and iOS can still close Henge when memory is short, which turns the Mac off at once. If that happens, location is a second way to stay open; Henge doesn't keep or send it. While this is on, Instant Resume doesn't save the Mac. Applies the next time a Mac starts.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
