@@ -8,6 +8,8 @@ struct MacSettingsView: View {
     @State private var confirmDelete = false
     @State private var movingExport = false
     @State private var askingAboutAccount = false
+    @State private var growTo: Int?
+    @State private var growing = false
     @AppStorage("henge.cpus") private var cpus = 4
 
     init(mac: VirtualMac) { _mac = State(initialValue: mac) }
@@ -214,6 +216,18 @@ struct MacSettingsView: View {
                         Text("of \(ByteText.string(UInt64(max(mac.diskBytes, 0))))").font(.system(size: 16)).foregroundStyle(Desk.dim)
                     }
                     DeskBar(fraction: Double(mac.bytesUsed) / Double(max(mac.diskBytes, 1)))
+                    let sizes = DiskGrowth.choices(currentBytes: mac.diskBytes)
+                    if !sizes.isEmpty {
+                        Menu {
+                            ForEach(sizes, id: \.self) { gib in Button("\(gib) GiB") { growTo = gib } }
+                        } label: {
+                            Text("Make the Disk Larger…")
+                                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text("Disks can only grow. Afterwards, start the Mac and run this in its Terminal so macOS uses the new space: \(DiskGrowth.guestCommand)")
+                            .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                    }
                 }
                 .padding(17)
                 .deskCard()
@@ -230,11 +244,22 @@ struct MacSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear(perform: save)
         .sheet(isPresented: $askingAboutAccount) { accountSheet }
+        .navigationBarBackButtonHidden(growing)
+        .toolbar(growing ? .hidden : .automatic, for: .tabBar)
+        .overlay { if growing { growingCover } }
         .fileMover(isPresented: $movingExport, file: machines.lastExport) { result in
             switch result {
             case .success: machines.lastExport = nil
             case .failure(let error): machines.lastError = error.localizedDescription
             }
+        }
+        .confirmationDialog("Make the disk \(growTo ?? 0) GiB?", isPresented: Binding(get: { growTo != nil }, set: { if !$0 { growTo = nil } }), titleVisibility: .visible) {
+            Button("Make It Larger") {
+                if let gib = growTo { grow(to: gib) }
+                growTo = nil
+            }
+        } message: {
+            Text("This cannot be undone and the disk cannot be made smaller, so back up first. The saved state for instant resume is discarded, so the next start boots the Mac afresh. Then start the Mac and run this in Terminal: \(DiskGrowth.guestCommand)")
         }
         .confirmationDialog("Delete \(mac.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -299,6 +324,29 @@ struct MacSettingsView: View {
             .padding(.horizontal, 17)
             .padding(.vertical, 14)
             .contentShape(Rectangle())
+        }
+    }
+
+    /// Covers the screen while the disk is changing, so the Mac cannot be started, exported or deleted meanwhile.
+    private var growingCover: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text("Making the disk larger…").font(.system(size: 17, weight: .semibold))
+            Text("Keep Henge open. This can take a few minutes.").font(.system(size: 14)).foregroundStyle(Desk.dim)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Desk.page)
+        .contentShape(Rectangle())
+    }
+
+    private func grow(to gib: Int) {
+        guard !growing else { return }
+        growing = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        Task { @MainActor in
+            do { mac = try await machines.growDisk(mac, toGiB: gib) } catch { machines.lastError = error.localizedDescription }
+            UIApplication.shared.isIdleTimerDisabled = false
+            growing = false
         }
     }
 

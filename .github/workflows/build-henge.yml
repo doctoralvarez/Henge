@@ -42,6 +42,13 @@ jobs:
       # StikJIT.xcframework (vendored in Husk's repo, comes with checkout),
       # libhusk_rppairing.a (scripts/build_rppairing_ios.sh) and the
       # libslirp/glib/intl/pcre2 static libs (scripts/build_ios.sh).
+      # A grow that damages a disk must never reach an IPA: check it on a real APFS disk first.
+      - name: Test growing a disk
+        working-directory: Henge
+        run: |
+          make test-disk-growth
+          bash tests/test_disk_growth_apfs.sh
+
       - name: Check out Husk
         uses: actions/checkout@v4
         with:

@@ -254,6 +254,31 @@ final class Machines: ObservableObject {
         save()
     }
 
+    /// Makes a stopped Mac's disk larger, off the main thread: gigabytes of recovery partition are copied to the new
+    /// end. A saved instant-resume state belongs to the disk as it was, so it goes.
+    func growDisk(_ mac: VirtualMac, toGiB gib: Int) async throws -> VirtualMac {
+        let path = mac.disk.path, newBytes = Int64(gib) << 30
+        // The partition table's size, not the file's: a grow cut short leaves a longer file and the old table.
+        let current = DiskGrowth.tableBytes(path: path) ?? mac.diskBytes
+        if let why = DiskGrowth.refusal(vmState: henge_vm_state(), currentBytes: current, newGiB: gib) { throw message(why) }
+        let free = (try? mac.directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage ?? 0
+        guard free > 8 << 30 else { throw message("Making the disk larger needs 8 GB of free storage while it works.") }
+        InstantResume.discard(for: mac)
+        let note: String
+        do {
+            note = try await Task.detached(priority: .userInitiated) { try DiskGrowth.grow(path: path, to: newBytes) }.value
+        } catch {
+            HengeLog.log("machines", "could not grow \(mac.name)'s disk: \(error)")
+            throw message("\(error)")
+        }
+        var grown = mac
+        grown.diskBytes = newBytes
+        update(grown)
+        HengeLog.log("machines", "grew \(mac.name)'s disk to \(gib) GiB (\(note))")
+        return grown
+    }
+
     func delete(_ id: UUID) {
         try? FileManager.default.removeItem(at: Self.directory(for: id))
         all.removeAll { $0.id == id }
