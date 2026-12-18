@@ -49,6 +49,10 @@ jobs:
           make test-disk-growth
           bash tests/test_disk_growth_apfs.sh
 
+      - name: Test the clipboard
+        working-directory: Henge
+        run: make test-share-clipboard
+
       - name: Check out Husk
         uses: actions/checkout@v4
         with:

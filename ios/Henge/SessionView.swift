@@ -46,6 +46,7 @@ struct SessionView: View {
     @State private var map: UIImage?
     @State private var zoomFollowing: Task<Void, Never>?
     @State private var helperRunning = false
+    @ObservedObject private var paster = PasteToMac.shared
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
     @Environment(\.scenePhase) private var scenePhase
 
@@ -100,13 +101,24 @@ struct SessionView: View {
                     } else {
                         floatingControls(layout)
                     }
+                    if let note = paster.note {
+                        Text(note)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: min(full.width - 40, 520))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .position(x: full.width / 2, y: noticeY(layout, top: insets.top) + 60)
+                            .allowsHitTesting(false)
+                    }
                     if pointerRefused && !showRevealHint {
                         Label("Make Henge full screen to use the trackpad or mouse as the Mac's", systemImage: "cursorarrow.rays")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .deskGlass(in: Capsule())
-                            .position(x: full.width / 2, y: insets.top + 40)
+                            .position(x: full.width / 2, y: noticeY(layout, top: insets.top))
                             .transition(.opacity)
                             .allowsHitTesting(false)
                     }
@@ -116,7 +128,7 @@ struct SessionView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .deskGlass(in: Capsule())
-                            .position(x: full.width / 2, y: insets.top + 40)
+                            .position(x: full.width / 2, y: noticeY(layout, top: insets.top))
                             .transition(.opacity)
                             .allowsHitTesting(false)
                     }
@@ -128,7 +140,7 @@ struct SessionView: View {
                             .frame(maxWidth: min(full.width - 40, 520))
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                            .position(x: full.width / 2, y: insets.top + 56)
+                            .position(x: full.width / 2, y: noticeY(layout, top: insets.top) + 16)
                             .transition(.opacity)
                             .allowsHitTesting(false)
                     }
@@ -292,7 +304,7 @@ struct SessionView: View {
                 Spacer()
                 tool("keyboard", "Keyboard") { typing = true }
                 Spacer()
-                pasteTool
+                pasteTool(tint: Desk.text)
                 Spacer()
                 tool("plus.magnifyingglass", "Zoom in") { zoomed = true }
                 Spacer()
@@ -347,14 +359,15 @@ struct SessionView: View {
             .font(.system(size: 15))
     }
 
-    /// The system's paste button: iOS asks no permission for it, as it would if the app read the clipboard itself.
-    private var pasteTool: some View {
-        PasteButton(payloadType: String.self) { texts in
-            if let text = texts.first { Sharing.paste(text) }
-        }
-        .labelStyle(.iconOnly)
-        .buttonBorderShape(.circle)
-        .tint(Desk.raised)
+    private func pasteTool(tint: Color) -> some View {
+        tool(paster.busy ? "ellipsis" : "doc.on.clipboard", "Paste into the Mac", tint: tint) { paster.paste() }
+    }
+
+    /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
+    private func noticeY(_ layout: Layout, top: CGFloat) -> CGFloat {
+        guard layout.fillsPhone, !controlsHidden else { return top + 40 }
+        if let barY = layout.barY { return barY < layout.touch.midY ? max(barY + 60, top + 40) : top + 40 }
+        return layout.touch.width > layout.touch.height || typing ? top + 94 : top + 40
     }
 
     /// Hides the session's controls; four fingers on the screen bring them back. The first few times say so.
@@ -386,7 +399,7 @@ struct SessionView: View {
         let pill = HStack(spacing: 4) {
             tool("eye.slash", "Hide controls", tint: .white) { hideControls() }
             tool("keyboard", "Keyboard", tint: .white) { typing.toggle() }
-            pasteTool
+            pasteTool(tint: .white)
             tool(zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", zoomed ? "Zoom out" : "Zoom in", tint: zoomed ? Desk.accentLight : .white) { zoomed.toggle() }
             tool("info.circle", "Details", tint: .white) { showDetails = true }
             Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 22).padding(.horizontal, 4)

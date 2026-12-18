@@ -282,6 +282,14 @@ test-jit-advice: $(B)/test_jit_advice
 	$(B)/test_jit_advice
 .PHONY: test-jit-advice
 
+# The device's clipboard reaching the helper in macOS.
+$(B)/test_share_clipboard: tests/test_share_clipboard.c host/share.c host/share.h | $(B)
+	xcrun --sdk macosx clang -Wall -O1 -Ihost tests/test_share_clipboard.c host/share.c -o $@
+
+test-share-clipboard: $(B)/test_share_clipboard
+	$(B)/test_share_clipboard
+.PHONY: test-share-clipboard
+
 # Which disk sizes a Mac is offered, and when growing is refused.
 $(B)/test_disk_growth: ios/Henge/DiskGrowth.swift tests/test_disk_growth.swift | $(B)
 	xcrun --sdk macosx swiftc $^ -o $@

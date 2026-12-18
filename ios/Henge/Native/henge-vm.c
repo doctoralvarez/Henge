@@ -417,6 +417,7 @@ void henge_vm_share(const char *folder, const char *socket_path, const char *age
     if (hv_share_start(folder, socket_path, agent) == 0) hv_net_set_share_socket(socket_path);
 }
 void henge_share_set_clipboard(const char *text) { hv_share_set_clipboard(text); }
+int henge_share_clipboard_delivered(void) { return hv_share_clipboard_delivered(); }
 char *henge_share_take_clipboard(void) { return hv_share_take_clipboard(); }
 long henge_share_agent_seen(void) { return hv_share_agent_seen(); }
 

@@ -73,6 +73,7 @@ int henge_vm_guest_el0(void);              /* any CPU running user code right no
    henge_share_take_clipboard returns what the guest copied, once: a malloc'd string, or NULL. */
 void henge_vm_share(const char *folder, const char *socket_path, const char *agent);
 void henge_share_set_clipboard(const char *text);
+int henge_share_clipboard_delivered(void); /* 1 once the helper in macOS has taken the clipboard last set */
 char *henge_share_take_clipboard(void);
 long henge_share_agent_seen(void);
 

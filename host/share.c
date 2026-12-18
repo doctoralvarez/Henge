@@ -42,7 +42,8 @@ static char agent_path[PATH_MAX];
 static pthread_mutex_t clip_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t clip_cond = PTHREAD_COND_INITIALIZER;
 static char *device_clip; /* the device's, for the guest */
-static unsigned long device_seq;
+static unsigned long device_seq; /* starts at the time, so it is past what a helper in a resumed Mac last saw */
+static unsigned long device_ack; /* the newest the helper has taken: it asks for what comes after it */
 static char *guest_clip; /* the guest's, until the device takes it */
 static time_t agent_seen;
 
@@ -53,6 +54,13 @@ void hv_share_set_clipboard(const char *text) {
     device_seq++;
     pthread_cond_broadcast(&clip_cond);
     pthread_mutex_unlock(&clip_mu);
+}
+
+int hv_share_clipboard_delivered(void) {
+    pthread_mutex_lock(&clip_mu);
+    int delivered = device_ack == device_seq;
+    pthread_mutex_unlock(&clip_mu);
+    return delivered;
 }
 
 char *hv_share_take_clipboard(void) {
@@ -670,7 +678,9 @@ static int serve_agent(Conn *c, Request *r) {
     return rc;
 }
 
-/* GET ?since=N waits up to 25 s for a newer clipboard than N. */
+/* GET ?since=N waits up to 25 s for a newer clipboard than N. A helper that has just started asks with an N no clipboard
+   reaches, and takes the answer's number as its start: it is told at once, and told the number before a clipboard that
+   is still waiting for it, so that one comes next instead of being skipped. */
 static int clipboard_get(Conn *c, Request *r) {
     if (body_discard(c, r) != 0) return -1;
     unsigned long since = 0;
@@ -683,6 +693,14 @@ static int clipboard_get(Conn *c, Request *r) {
     until.tv_nsec = now.tv_usec * 1000;
     pthread_mutex_lock(&clip_mu);
     agent_seen = time(NULL);
+    if (since > device_seq) {
+        unsigned long start = device_clip && device_ack < device_seq ? device_seq - 1 : device_seq;
+        pthread_mutex_unlock(&clip_mu);
+        char headers[64];
+        snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\n", start);
+        return respond(c, r, 204, "No Content", headers, NULL, 0);
+    }
+    if (since > device_ack) device_ack = since;
     while (device_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
     agent_seen = time(NULL);
     unsigned long seq = device_seq;
@@ -897,6 +915,9 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
         return -1;
     }
     chmod(socket_path, 0600);
+    pthread_mutex_lock(&clip_mu);
+    device_seq = device_ack = (unsigned long)time(NULL);
+    pthread_mutex_unlock(&clip_mu);
     pthread_t t;
     pthread_create(&t, NULL, listener, (void *)(intptr_t)server);
     pthread_detach(t);

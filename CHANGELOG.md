@@ -4,6 +4,14 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.1 (102)
+
+- The paste button is always in the session's controls, and above the on-screen keyboard (Leviidev/Henge#226).
+- Pasting waits until the Mac has the text, so a busy Mac no longer pastes what it had copied before. Text pasted just
+  after login, or into a resumed Mac, is no longer lost. If something stops it, Henge says what.
+- Notices at the top no longer cover the controls.
+- A stopped Mac's disk can be made larger (from Leviidev/Henge#139 by oliverames).
+
 ## Unreleased
 
 ### The screen is a Magic Trackpad 2

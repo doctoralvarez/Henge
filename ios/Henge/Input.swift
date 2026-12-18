@@ -164,6 +164,15 @@ enum Keys {
         }
     }
 
+    /// Whether every character is one `type` knows, on one line.
+    static func canType(_ text: String) -> Bool {
+        text.allSatisfy { c in
+            if c == "\n" || c == "\t" { return false }
+            if letters[c] != nil || plain[c] != nil || shifted[c] != nil { return true }
+            return c.isASCII && c.lowercased().first.map { letters[$0] != nil } == true
+        }
+    }
+
     static func type(_ c: Character) {
         if let code = letters[c] { press(code) }
         else if let lower = c.lowercased().first, let code = letters[lower] { press(code, shifted: true) }
@@ -198,6 +207,7 @@ final class StickyKeys: ObservableObject {
 struct ModifierRow: View {
     let hide: () -> Void
     @ObservedObject private var sticky = StickyKeys.shared
+    @ObservedObject private var paster = PasteToMac.shared
 
     var body: some View {
         HStack(spacing: 5) {
@@ -210,6 +220,14 @@ struct ModifierRow: View {
             HeldKey(label: "↑", code: Keys.up)
             HeldKey(label: "↓", code: Keys.down)
             HeldKey(label: "→", code: Keys.right)
+            Button { paster.paste() } label: {
+                Image(systemName: paster.busy ? "ellipsis" : "doc.on.clipboard")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Desk.text)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Desk.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .accessibilityLabel("Paste into the Mac")
             Button(action: hide) {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 13, weight: .semibold))
