@@ -145,6 +145,7 @@ enum Keys {
     static let down: UInt16 = 108
     static let space: UInt16 = 57
     static let five: UInt16 = 6
+    static let power: UInt16 = 116
     private static let letters: [Character: UInt16] = [
         "q": 16, "w": 17, "e": 18, "r": 19, "t": 20, "y": 21, "u": 22, "i": 23, "o": 24, "p": 25,
         "a": 30, "s": 31, "d": 32, "f": 33, "g": 34, "h": 35, "j": 36, "k": 37, "l": 38,

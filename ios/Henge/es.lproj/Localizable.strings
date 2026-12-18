@@ -125,7 +125,7 @@
 "Critical" = "Crítica";
 "Unknown" = "Desconocida";
 "There is not room for this Mac's memory: it needs a few GB of free storage." = "No hay espacio para la memoria de este Mac: necesita unos GB de almacenamiento libre.";
-"This Mac isn't listening to its power button. Use the Apple menu, Shut Down." = "Este Mac no responde a su botón de encendido. Usa el menú Apple, Apagar equipo.";
+"Choose Shut Down in the Mac's window. If none opens, use the Apple menu, Shut Down." = "Elige Apagar en la ventana del Mac. Si no se abre ninguna, usa el menú Apple, Apagar equipo.";
 "Asked macOS to shut down. If it asks you, choose Shut Down there." = "Se pidió a macOS que se apague. Si pregunta, elige Apagar ahí.";
 "Tap to click once. Tap then hold to begin dragging. Quickly tap with two fingers to right-click." = "Toca para hacer clic. Toca y mantén para empezar a arrastrar. Toca rápido con dos dedos para el clic derecho.";
 "Delay hold waits to see if you're holding or just clicking the volume button, which results in all clicks being ~0.5s long." = "Retraso al mantener espera para saber si mantienes o solo pulsas el botón de volumen, así que todos los clics duran unos 0.5 s.";

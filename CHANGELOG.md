@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.4.1 (110)
+
+- Shut Down macOS, when macOS isn't listening to the Mac's power button, presses Control and the keyboard's power key
+  instead, which opens macOS's own Shut Down window.
+
 ## 0.4.0 (109)
 
 - Keyboard: ⌥ Tab switches apps on the Mac, as ⌘ Tab would; ⌘Q, ⌘W, ⌘M, ⌘N and ⌘, are offered to the Mac before iPadOS,

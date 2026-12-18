@@ -824,7 +824,18 @@ struct SessionView: View {
         StickyKeys.shared.releaseAll()
         guard henge_vm_power_button(1) != 0 else {
             _ = henge_vm_power_button(0)
-            paster.show(L("This Mac isn't listening to its power button. Use the Apple menu, Shut Down."))
+            // macOS has the button's interrupt off. The keyboard's power key still reaches it: with Control it is
+            // macOS's own "Are you sure you want to shut down your computer now?", which nothing is lost by.
+            henge_vm_key(Keys.control, 1)
+            Task {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                henge_vm_key(Keys.power, 1)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                henge_vm_key(Keys.power, 0)
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                henge_vm_key(Keys.control, 0)
+            }
+            paster.show(L("Choose Shut Down in the Mac's window. If none opens, use the Apple menu, Shut Down."))
             return
         }
         paster.show(L("Asked macOS to shut down. If it asks you, choose Shut Down there."))
