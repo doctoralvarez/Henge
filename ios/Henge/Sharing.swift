@@ -86,6 +86,7 @@ final class PasteToMac: ObservableObject {
                 show("This text needs sharing set up on the Mac: see Details, Sharing.")
                 return
             }
+            AppSwitcher.shared.finish()
             StickyKeys.shared.releaseAll()
             await Keys.typeSlowly(text)
             return
@@ -98,6 +99,7 @@ final class PasteToMac: ObservableObject {
             return
         }
         try? await Task.sleep(nanoseconds: 400_000_000) // the helper has it; now onto the Mac's clipboard
+        AppSwitcher.shared.finish()
         StickyKeys.shared.releaseAll()
         Keys.chord(Keys.command, "v")
     }

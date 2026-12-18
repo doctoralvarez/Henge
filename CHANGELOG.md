@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.3.2 (103)
+
+- A button in the session's controls switches apps on the Mac (⌘-Tab, which iPadOS keeps for itself). Tap again to go
+  further; hold it for the previous app, the app's next window (⌘-`) or the next tab (⌃-Tab).
+
 ## 0.3.1 (102)
 
 - The paste button is always in the session's controls, and above the on-screen keyboard (Leviidev/Henge#226).

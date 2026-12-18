@@ -47,6 +47,7 @@ struct SessionView: View {
     @State private var zoomFollowing: Task<Void, Never>?
     @State private var helperRunning = false
     @ObservedObject private var paster = PasteToMac.shared
+    @ObservedObject private var switcher = AppSwitcher.shared
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
     @Environment(\.scenePhase) private var scenePhase
 
@@ -193,6 +194,7 @@ struct SessionView: View {
                 InstantResume.cameBack(mac)
                 return
             }
+            AppSwitcher.shared.finish()
             HardwareKeys.releaseAll()
             HardwareMouse.shared.releaseButtons()
             VolumeClicks.shared.releaseButtons()
@@ -200,10 +202,10 @@ struct SessionView: View {
             if phase == .background && bootRAM > 0 { InstantResume.suspend(mac, ramMB: bootRAM, cpus: cpus) }
         }
         .onChange(of: showDetails) { showing in
-            if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
+            if showing { AppSwitcher.shared.finish(); HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
         }
         .onChange(of: confirmStop) { showing in
-            if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
+            if showing { AppSwitcher.shared.finish(); HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
@@ -213,6 +215,7 @@ struct SessionView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             zoomFollowing?.cancel()
+            AppSwitcher.shared.finish()
             StickyKeys.shared.releaseAll()
             HardwareKeys.releaseAll()
             HardwareMouse.shared.stop()
@@ -306,6 +309,8 @@ struct SessionView: View {
                 Spacer()
                 pasteTool(tint: Desk.text)
                 Spacer()
+                switchTool(tint: Desk.text)
+                Spacer()
                 tool("plus.magnifyingglass", "Zoom in") { zoomed = true }
                 Spacer()
                 tool("info.circle", "Details") { showDetails = true }
@@ -363,6 +368,24 @@ struct SessionView: View {
         tool(paster.busy ? "ellipsis" : "doc.on.clipboard", "Paste into the Mac", tint: tint) { paster.paste() }
     }
 
+    /// A tap is ⌘-Tab; holding the button offers the other ways to move around.
+    private func switchTool(tint: Color) -> some View {
+        Menu {
+            Button("Previous App (⇧⌘⇥)") { switcher.next(back: true) }
+            Button("Next Window of This App (⌘`)") { switcher.nextWindow() }
+            Button("Next Tab (⌃⇥)") { switcher.nextTab() }
+        } label: {
+            Image(systemName: "rectangle.on.rectangle")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(switcher.open ? Desk.accentLight : tint)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            switcher.next()
+        }
+        .accessibilityLabel("Switch apps on the Mac")
+    }
+
     /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
     private func noticeY(_ layout: Layout, top: CGFloat) -> CGFloat {
         guard layout.fillsPhone, !controlsHidden else { return top + 40 }
@@ -400,6 +423,7 @@ struct SessionView: View {
             tool("eye.slash", "Hide controls", tint: .white) { hideControls() }
             tool("keyboard", "Keyboard", tint: .white) { typing.toggle() }
             pasteTool(tint: .white)
+            switchTool(tint: .white)
             tool(zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", zoomed ? "Zoom out" : "Zoom in", tint: zoomed ? Desk.accentLight : .white) { zoomed.toggle() }
             tool("info.circle", "Details", tint: .white) { showDetails = true }
             Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 22).padding(.horizontal, 4)
@@ -688,6 +712,7 @@ struct SessionView: View {
                 showDetails = false
                 confirmStop = false
                 zoomFollowing?.cancel()
+                AppSwitcher.shared.finish()
                 StickyKeys.shared.releaseAll()
                 HardwareKeys.releaseAll()
                 HardwareMouse.shared.stop()

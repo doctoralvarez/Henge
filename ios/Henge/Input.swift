@@ -203,6 +203,57 @@ final class StickyKeys: ObservableObject {
     }
 }
 
+/// The Mac's app switcher from a button: iPadOS keeps ⌘-Tab for itself, so a keyboard can't reach it. The first tap
+/// holds ⌘ and presses Tab, each further tap moves on to the next app, and ⌘ is let go a moment after the last one,
+/// which is what switches.
+@MainActor
+final class AppSwitcher: ObservableObject {
+    static let shared = AppSwitcher()
+    /// Long enough to see the switcher and tap again on an emulated Mac.
+    private static let pause: UInt64 = 1_200_000_000
+    @Published private(set) var open = false
+    private var closing: Task<Void, Never>?
+
+    func next(back: Bool = false) {
+        closing?.cancel()
+        if !open {
+            StickyKeys.shared.releaseAll()
+            henge_vm_key(Keys.command, 1)
+            open = true
+        }
+        Keys.press(Keys.tab, shifted: back)
+        closing = Task {
+            try? await Task.sleep(nanoseconds: Self.pause)
+            if !Task.isCancelled { finish() }
+        }
+    }
+
+    /// Lets go of ⌘. Anything that takes the session away calls it, so the Mac never goes on thinking the key is down.
+    func finish() {
+        closing?.cancel()
+        closing = nil
+        guard open else { return }
+        henge_vm_key(Keys.command, 0)
+        open = false
+    }
+
+    /// The next window of the app in front (⌘-`).
+    func nextWindow() {
+        finish()
+        StickyKeys.shared.releaseAll()
+        Keys.chord(Keys.command, "`")
+    }
+
+    /// The next tab of the window in front (⌃-Tab).
+    func nextTab() {
+        finish()
+        StickyKeys.shared.releaseAll()
+        henge_vm_key(Keys.control, 1)
+        Keys.press(Keys.tab)
+        henge_vm_key(Keys.control, 0)
+    }
+}
+
 /// The keys an on-screen keyboard doesn't have, in the slot above it.
 struct ModifierRow: View {
     let hide: () -> Void
