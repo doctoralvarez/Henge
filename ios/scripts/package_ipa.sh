@@ -33,6 +33,22 @@ for f in "$APP/Henge" "$APP/henge-jit.js" "$APP/PlugIns/HengeJITHelper.appex/Hen
 done
 [ $rc -eq 0 ] || { echo "==> bundle is not installable; refusing to package" >&2; exit 1; }
 
+# Xcode draws the icon with the GPU. On a virtual Mac without one at that moment (Henge in the background) it comes out
+# blank, with no error. HENGE_ICON_CACHE keeps the files of the last good one, for the same icon only.
+ICON="$APP/AppIcon60x60@2x.png"
+icon_ok() { [ "$(stat -f %z "$1" 2>/dev/null || echo 0)" -gt 4096 ]; }
+if [ -n "${HENGE_ICON_CACHE:-}" ]; then
+    ICONS="$HENGE_ICON_CACHE/$(git -C "$IOS/.." rev-parse HEAD:ios/Henge/AppIcon.icon HEAD:ios/Henge/Assets.xcassets | shasum | cut -c1-16)"
+    if icon_ok "$ICON"; then
+        mkdir -p "$ICONS" && cp "$APP"/AppIcon*.png "$APP/Assets.car" "$ICONS/"
+        echo "  ok       icon (kept for later)"
+    elif icon_ok "$ICONS/${ICON:t}"; then
+        cp "$ICONS"/AppIcon*.png "$ICONS/Assets.car" "$APP/"
+        echo "  ok       icon (it was drawn blank: the one kept from before)"
+    fi
+fi
+icon_ok "$ICON" || { echo "==> the app's icon was drawn blank: build again with this Mac's screen showing" >&2; exit 1; }
+
 STAGE="$(mktemp -d "$DD/stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload"
