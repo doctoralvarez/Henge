@@ -15,7 +15,13 @@ name: Build Henge IPA
 
 # Manual only (Actions tab > Build Henge IPA > Run workflow): pushes to main don't build an IPA.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Where to build
+        type: choice
+        options: [github, own-mac]
+        default: github
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -29,10 +35,21 @@ jobs:
     # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
     # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
     # runner. Table: https://github.com/actions/runner-images#available-images
-    runs-on: xcode-27
-    timeout-minutes: 120
+    # own-mac: a Mac of the owner's, registered as a runner of this repo with the label `henge`.
+    runs-on: ${{ fromJSON(inputs.runner == 'own-mac' && '["self-hosted","macOS","henge"]' || '"xcode-27"') }}
+    timeout-minutes: ${{ inputs.runner == 'own-mac' && 600 || 120 }}
 
     steps:
+      - name: Check this Mac has what the build needs
+        if: inputs.runner == 'own-mac'
+        run: |
+          for d in /opt/homebrew/bin /usr/local/bin "$HOME/.cargo/bin"; do [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"; done
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:$PATH"
+          sw_vers; uname -m; df -h "$GITHUB_WORKSPACE"
+          xcodebuild -version || { echo "::error::Install Xcode, then run: sudo xcode-select -s /Applications/Xcode.app"; exit 1; }
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v brew || { echo "::error::Install Homebrew first: https://brew.sh"; exit 1; }
+
       - name: Check out Henge (this fork)
         uses: actions/checkout@v4
         with:
@@ -121,7 +138,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Henge-ipa-${{ github.sha }}
-          path: /Users/runner/Desktop/Henge.ipa
+          path: ~/Desktop/Henge.ipa
           if-no-files-found: error
 
       - name: Package Henge.tipa
@@ -132,5 +149,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Henge-tipa-${{ github.sha }}
-          path: /Users/runner/Desktop/Henge.tipa
+          path: ~/Desktop/Henge.tipa
           if-no-files-found: error
