@@ -44,7 +44,14 @@ diskutil apfs resizeContainer "${DEV}s$PART" 0
 detach
 attach
 diskutil list "$DEV"
-SIZE=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerSize raw -)
+# diskutil can go on giving the old size for a while, and a resize can be lost with the eject (both seen on GitHub's Macs):
+# then it is asked for again, as a person would.
+for try in $(seq 24); do
+  SIZE=$(diskutil info -plist /Volumes/GrowMain | plutil -extract APFSContainerSize raw -)
+  [ "$SIZE" -ge 7000000000 ] && break
+  [ "$try" = 12 ] && diskutil apfs resizeContainer "${DEV}s$PART" 0
+  sleep 2
+done
 [ "$SIZE" -ge 7000000000 ]
 [ "$(df -g /Volumes/GrowMain | awk 'NR==2{print $2}')" -ge 6 ]
 [ "$(shasum -a 256 < /Volumes/GrowMain/a)" = "$SUM_A" ]

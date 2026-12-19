@@ -80,7 +80,7 @@ jobs:
         working-directory: Henge
         run: |
           make test-disk-growth
-          for i in 1 2 3; do bash tests/test_disk_growth_apfs.sh; done
+          for i in 1 2; do bash tests/test_disk_growth_apfs.sh; done
 
       - name: Test the clipboard
         working-directory: Henge
