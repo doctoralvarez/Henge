@@ -4,6 +4,21 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.5.0 (111)
+
+- Shut Down macOS goes through the helper inside the Mac, which asks macOS as the Apple menu does: no window to wait for.
+  It needs the set up command run again. Without it, the power key is now held long enough for a slow Mac to see it.
+- Backups: a Mac's settings have Back Up Now, to a USB-C drive or any folder. Each is read back and compared, the last two
+  are kept, and Home says when a week has gone by.
+- Give Back Free Space, in a Mac's settings: files deleted in macOS stop taking room on the device.
+- Mac tools, a new button: GitHub's runners on the Mac with their job and step, deleting what Xcode leaves behind, and
+  pausing Spotlight in build mode. A notification says when a job is over, and when one goes on without graphics.
+- My commands: saved commands, put at the Mac's cursor with a tap.
+- Files dragged onto the Mac's screen go to its Henge folder.
+- Shortcuts and Siri: Start a Mac, which turns JIT on first, and Set build mode.
+- Suspend, beside Shut Down: the Mac is saved as it is and goes on from there. With Instant Resume and Keep the Mac running
+  both on, it is also saved in the background after 10 idle minutes, or when memory runs short.
+
 ## 0.4.1 (110)
 
 - Shut Down macOS, when macOS isn't listening to the Mac's power button, presses Control and the keyboard's power key

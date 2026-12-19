@@ -10,6 +10,12 @@ struct MacSettingsView: View {
     @State private var askingAboutAccount = false
     @State private var growTo: Int?
     @State private var growing = false
+    @State private var pickingBackup = false
+    @State private var confirmCompact = false
+    @State private var lastBackup: Date?
+    @State private var note: String?        // how the last backup went,
+    @State private var compactNote: String? // and the last compacting
+    @AppStorage(Backups.remindKey) private var remind = true
     @AppStorage("henge.cpus") private var cpus = 4
 
     init(mac: VirtualMac) { _mac = State(initialValue: mac) }
@@ -228,9 +234,24 @@ struct MacSettingsView: View {
                         Text("Disks can only grow. Afterwards, start the Mac and run this in its Terminal so macOS uses the new space: \(DiskGrowth.guestCommand)")
                             .font(.system(size: 13)).foregroundStyle(Desk.dim)
                     }
+                    Button { confirmCompact = true } label: {
+                        Text("Give Back Free Space…")
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .disabled(machines.busy)
+                    if let compactNote {
+                        Text(compactNote).font(.system(size: 13)).foregroundStyle(Desk.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Text("Files deleted in macOS go on taking room here until you do this.")
+                        .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(17)
                 .deskCard()
+
+                DeskHeading("Backup")
+                backup
 
                 DeskHeading("Manage")
                 manage
@@ -244,9 +265,14 @@ struct MacSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear(perform: save)
         .sheet(isPresented: $askingAboutAccount) { accountSheet }
-        .navigationBarBackButtonHidden(growing)
-        .toolbar(growing ? .hidden : .automatic, for: .tabBar)
-        .overlay { if growing { growingCover } }
+        .navigationBarBackButtonHidden(growing || machines.working != nil)
+        .toolbar(growing || machines.working != nil ? .hidden : .automatic, for: .tabBar)
+        .overlay { if growing { growingCover } else if let text = machines.working { workingCover(text) } }
+        .onAppear { lastBackup = Backups.last(for: mac.id) }
+        .modifier(MacDiskJobs(picking: $pickingBackup, confirming: $confirmCompact, chosen: { url in
+            do { try Backups.choose(url) } catch { machines.lastError = error.localizedDescription }
+            backUp(to: url)
+        }, compact: compact))
         .fileMover(isPresented: $movingExport, file: machines.lastExport) { result in
             switch result {
             case .success: machines.lastExport = nil
@@ -269,6 +295,61 @@ struct MacSettingsView: View {
         } message: {
             Text("Its disk is removed from this \(Device.name).")
         }
+    }
+
+    private var backup: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text("Last backup").font(.system(size: 16))
+                Spacer()
+                Text(lastBackup?.formatted(date: .abbreviated, time: .shortened) ?? L("Never")).font(.system(size: 16)).foregroundStyle(Desk.dim)
+            }
+            Button("Back Up Now") {
+                if let folder = Backups.folder { backUp(to: folder) } else { pickingBackup = true }
+            }
+            .buttonStyle(DeskButtonStyle())
+            .disabled(machines.busy)
+            Button("Choose another place…") { pickingBackup = true }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
+                .disabled(machines.busy)
+            Toggle("Remind me after a week", isOn: $remind).font(.system(size: 16))
+            if let note { Text(note).font(.system(size: 13)).foregroundStyle(Desk.text) }
+            Text("A whole copy of this Mac in the place you choose, such as a USB-C drive (APFS or exFAT). It is read back and compared, and the last two are kept. To use one, bring it in from the + button. With the Mac shut down.")
+                .font(.system(size: 13)).foregroundStyle(Desk.dim)
+        }
+        .padding(17)
+        .deskCard()
+    }
+
+    private func backUp(to folder: URL) {
+        Task {
+            do {
+                let name = try await machines.backUp(mac, to: folder)
+                lastBackup = Backups.last(for: mac.id)
+                note = L("Backed up as “%@”.", name)
+            } catch { note = error.localizedDescription }
+        }
+    }
+
+    private func compact() {
+        Task {
+            do {
+                let freed = try await machines.compact(mac)
+                compactNote = L("%@ given back to this device.", ByteText.string(freed))
+            } catch { compactNote = error.localizedDescription }
+        }
+    }
+
+    private func workingCover(_ text: String) -> some View {
+        VStack(spacing: 14) {
+            Text(text).font(.system(size: 17, weight: .semibold))
+            DeskBar(fraction: machines.worked).frame(maxWidth: 320)
+            Text("Keep Henge open and in front until it is done.").font(.system(size: 14)).foregroundStyle(Desk.dim)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Desk.page)
+        .contentShape(Rectangle())
     }
 
     private var manage: some View {
@@ -353,5 +434,25 @@ struct MacSettingsView: View {
     private func save() {
         if mac.name.isEmpty { mac.name = "Mac" }
         machines.update(mac)
+    }
+}
+
+/// Asking where a backup goes, and whether to compact. Apart, for the compiler's sake.
+private struct MacDiskJobs: ViewModifier {
+    @Binding var picking: Bool
+    @Binding var confirming: Bool
+    let chosen: (URL) -> Void
+    let compact: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+                if case let .success(url) = result { chosen(url) }
+            }
+            .confirmationDialog("Give back free space?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Give It Back") { compact() }
+            } message: {
+                Text("Henge lets go of the storage behind this Mac's free space. Nothing macOS still has is touched, but it works on the disk itself, so have a recent backup. Shut the Mac down from its Apple menu first.")
+            }
     }
 }

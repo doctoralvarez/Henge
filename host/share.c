@@ -119,6 +119,50 @@ long hv_share_agent_seen(void) {
     return ago;
 }
 
+/* ---- what the device asks of the helper, and what it answers ---- */
+
+/* Requests are a few fixed words the helper knows (tools/henge-agent.m), never a shell command. They wait here in order,
+   each for a short while only: a Mac that comes up much later must not shut down because of an old one. */
+#define ASKS 8
+#define ASK_LIFE 30 /* seconds */
+#define REPORTS 16
+#define REPORT_MAX (64 * 1024)
+static struct Ask { unsigned long seq; time_t at; char what[120]; } asks[ASKS];
+static unsigned long ask_seq; /* as device_seq */
+static char *reports[REPORTS]; /* a ring: JSON from the helper, until the device takes it */
+static unsigned report_head, report_count;
+static time_t ask_seen;
+
+void hv_share_ask(const char *what) {
+    pthread_mutex_lock(&clip_mu);
+    struct Ask *a = &asks[++ask_seq % ASKS];
+    a->seq = ask_seq;
+    a->at = time(NULL);
+    snprintf(a->what, sizeof a->what, "%s", what);
+    pthread_cond_broadcast(&clip_cond);
+    pthread_mutex_unlock(&clip_mu);
+}
+
+char *hv_share_take_report(void) {
+    pthread_mutex_lock(&clip_mu);
+    char *r = NULL;
+    if (report_count) {
+        r = reports[report_head];
+        reports[report_head] = NULL;
+        report_head = (report_head + 1) % REPORTS;
+        report_count--;
+    }
+    pthread_mutex_unlock(&clip_mu);
+    return r;
+}
+
+long hv_share_ask_seen(void) {
+    pthread_mutex_lock(&clip_mu);
+    long ago = ask_seen ? (long)(time(NULL) - ask_seen) : -1;
+    pthread_mutex_unlock(&clip_mu);
+    return ago;
+}
+
 /* ---- connections ---- */
 
 typedef struct Conn {
@@ -704,6 +748,20 @@ static const char unlighten_script[] =
     "echo 'Back as it was, apart from the wallpaper (System Settings, Wallpaper).'\n"
     "echo 'Log out and back in (or restart) for all of it to take effect.'\n";
 
+/* What "curl -s http://10.0.2.4/.henge/spotlight | sh" runs in macOS: lets this account turn Spotlight's indexing off and
+   on without a password, those two commands and nothing else, so build mode can pause it. sudo asks for the password on
+   the terminal, not from stdin. The file is checked before it goes in: a broken one would stop sudo from working. */
+static const char spotlight_script[] =
+    "#!/bin/sh\n"
+    "F=/etc/sudoers.d/henge-spotlight\n"
+    "T=$(mktemp) || exit 1\n"
+    "echo \"$(id -un) ALL=(root) NOPASSWD: /usr/bin/mdutil -a -i off, /usr/bin/mdutil -a -i on\" > \"$T\"\n"
+    "/usr/sbin/visudo -cf \"$T\" >/dev/null || { echo 'Could not set it up.'; rm -f \"$T\"; exit 1; }\n"
+    "echo 'Henge will be able to pause Spotlight in build mode. Type the password of this Mac:'\n"
+    "sudo install -m 0440 -o root -g wheel \"$T\" \"$F\" </dev/null && echo 'Done. You can close this window.'\n"
+    "rm -f \"$T\"\n"
+    "echo \"To undo it: sudo rm $F\"\n";
+
 static int serve_agent(Conn *c, Request *r) {
     if (body_discard(c, r) != 0) return -1;
     int fd = agent_path[0] ? open(agent_path, O_RDONLY) : -1;
@@ -813,6 +871,54 @@ static int image_put(Conn *c, Request *r) {
     return respond_empty(c, r, 204, "No Content");
 }
 
+/* GET ?since=N waits up to 25 s for the first request after N that is still fresh. A helper that has just started (an N
+   none reaches) is only told where to start from: what was asked of the one before it is not for it. */
+static int ask_get(Conn *c, Request *r) {
+    if (body_discard(c, r) != 0) return -1;
+    const char *q = strstr(r->query, "since=");
+    unsigned long since = q ? strtoul(q + 6, NULL, 10) : 0, seq;
+    struct timespec until;
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    until.tv_sec = now.tv_sec + 25;
+    until.tv_nsec = now.tv_usec * 1000;
+    char what[sizeof asks[0].what] = "", headers[64];
+    pthread_mutex_lock(&clip_mu);
+    ask_seen = time(NULL);
+    seq = ask_seq;
+    if (since <= ask_seq) {
+        while (ask_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
+        ask_seen = time(NULL);
+        seq = ask_seq;
+        for (unsigned long s = ask_seq - since > ASKS ? ask_seq - ASKS + 1 : since + 1; s <= ask_seq; s++) {
+            const struct Ask *a = &asks[s % ASKS];
+            if (a->seq != s || time(NULL) - a->at > ASK_LIFE) continue;
+            snprintf(what, sizeof what, "%s", a->what);
+            seq = s;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&clip_mu);
+    snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\n", seq);
+    return what[0] ? respond(c, r, 200, "OK", headers, what, strlen(what)) : respond(c, r, 204, "No Content", headers, NULL, 0);
+}
+
+static int report_put(Conn *c, Request *r) {
+    size_t len = 0;
+    char *text = body_upto(c, r, &len, REPORT_MAX);
+    if (!text) return -1;
+    pthread_mutex_lock(&clip_mu);
+    ask_seen = time(NULL);
+    if (report_count == REPORTS) { /* nobody is taking them: the oldest goes */
+        free(reports[report_head]);
+        report_head = (report_head + 1) % REPORTS;
+        report_count--;
+    }
+    reports[(report_head + report_count++) % REPORTS] = text;
+    pthread_mutex_unlock(&clip_mu);
+    return respond_empty(c, r, 204, "No Content");
+}
+
 static int serve_henge(Conn *c, Request *r) {
     const char *what = r->path + strlen("/.henge/");
     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
@@ -824,7 +930,13 @@ static int serve_henge(Conn *c, Request *r) {
         const char *s = what[0] == 'l' ? lighten_script : unlighten_script;
         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", s, strlen(s));
     }
+    if (!strcmp(what, "spotlight") && !strcmp(r->method, "GET")) {
+        if (body_discard(c, r) != 0) return -1;
+        return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", spotlight_script, sizeof spotlight_script - 1);
+    }
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
+    if (!strcmp(what, "ask") && !strcmp(r->method, "GET")) return ask_get(c, r);
+    if (!strcmp(what, "report") && !strcmp(r->method, "PUT")) return report_put(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
     if (!strcmp(what, "image") && !strcmp(r->method, "GET")) return image_get(c, r);
@@ -1006,7 +1118,7 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
     }
     chmod(socket_path, 0600);
     pthread_mutex_lock(&clip_mu);
-    device_seq = device_ack = image_seq = image_ack = (unsigned long)time(NULL);
+    device_seq = device_ack = image_seq = image_ack = ask_seq = (unsigned long)time(NULL);
     pthread_mutex_unlock(&clip_mu);
     pthread_t t;
     pthread_create(&t, NULL, listener, (void *)(intptr_t)server);

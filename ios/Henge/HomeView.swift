@@ -31,6 +31,14 @@ struct HomeView: View {
                 VStack(spacing: 14) {
                     notices
                     if let mac {
+                        if Backups.isDue(mac), !machines.busy {
+                            NavigationLink(value: mac) {
+                                NoticeRow(symbol: "externaldrive.badge.timemachine",
+                                          text: Backups.last(for: mac.id) == nil ? L("%@ has no backup.", mac.name) : L("%@'s last backup is over a week old.", mac.name),
+                                          trailing: L("Back Up"))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         MacHero(mac: mac, jitReady: jitReady, start: { running = mac }, turnOnJIT: { jit.enable() },
                                 jitNote: jitReady ? nil : (JITBootstrap.lastFailure ?? jit.automaticDescription))
                         HStack(spacing: 10) {
@@ -180,6 +188,7 @@ private struct MacHero: View {
     let start: () -> Void
     let turnOnJIT: () -> Void
     let jitNote: String?
+    @ObservedObject private var machines = Machines.shared
     @AppStorage("henge.cpus") private var cpus = 4
 
     var body: some View {
@@ -211,13 +220,14 @@ private struct MacHero: View {
             .buttonStyle(.plain)
             if jitReady {
                 Button(action: start) {
-                    if InstantResume.enabled && InstantResume.hasSave(for: mac) {
+                    if InstantResume.hasSave(for: mac) {
                         Label("Resume", systemImage: "play.fill")
                     } else {
                         Label("Start", systemImage: "play.fill")
                     }
                 }
                 .buttonStyle(DeskButtonStyle())
+                .disabled(machines.busy) // its disk is being read or changed
                 .padding(.top, 15)
             } else {
                 if let jitNote {

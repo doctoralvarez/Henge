@@ -106,6 +106,41 @@ int main(void) {
     assert(png && len == 10 && !memcmp(png, "\x89PNG-guest", 10));
     free(png);
     assert(hv_share_take_image(&len) == NULL);
+
+    /* Requests to the helper: none from before it started, then in order, each once; and its answers, in order. */
+    lane = "ask";
+    assert(hv_share_ask_seen() == -1);
+    hv_share_ask("shutdown");
+    assert(get("9223372036854775807", body, sizeof body, &seq) == 204 && hv_share_ask_seen() >= 0);
+    hv_share_ask("xcode scan");
+    hv_share_ask("spotlight off");
+    snprintf(since, sizeof since, "%lu", seq);
+    assert(get(since, body, sizeof body, &seq) == 200 && !strcmp(body, "xcode scan"));
+    snprintf(since, sizeof since, "%lu", seq);
+    assert(get(since, body, sizeof body, &seq) == 200 && !strcmp(body, "spotlight off"));
+    for (int i = 0; i < 12; i++) { /* more than are kept: the oldest are gone, the rest still come in order */
+        char what[20];
+        snprintf(what, sizeof what, "n%d", i);
+        hv_share_ask(what);
+    }
+    snprintf(since, sizeof since, "%lu", seq);
+    assert(get(since, body, sizeof body, &seq) == 200 && !strcmp(body, "n4"));
+    for (int i = 0; i < 2; i++) {
+        fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        assert(connect(fd, (struct sockaddr *)&a, sizeof a) == 0);
+        n = snprintf(req, sizeof req, "PUT /.henge/report HTTP/1.1\r\nHost: 10.0.2.4\r\nContent-Length: 7\r\nConnection: close\r\n\r\n{\"n\":%d}", i);
+        assert(write(fd, req, (size_t)n) == n);
+        got = read(fd, body, sizeof body - 1);
+        assert(got > 0 && !strncmp(body, "HTTP/1.1 204", 12));
+        close(fd);
+    }
+    char *report = hv_share_take_report();
+    assert(report && !strcmp(report, "{\"n\":0}"));
+    free(report);
+    report = hv_share_take_report();
+    assert(report && !strcmp(report, "{\"n\":1}"));
+    free(report);
+    assert(hv_share_take_report() == NULL);
     unlink(sock_path);
     rmdir(dir);
     puts("share clipboard ok");

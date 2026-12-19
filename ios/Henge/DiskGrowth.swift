@@ -253,7 +253,7 @@ struct GPT {
 /// Space. Every block used here has its checksum checked, and anything unexpected gives nil, not a guess.
 enum MacDiskSpace {
     static func freeBytes(path: String) -> Int64? {
-        let fd = open(path, O_RDONLY)
+        let fd = Darwin.open(path, O_RDONLY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         guard let gpt = try? GPT.read(fd: fd, diskBytes: nil),
@@ -264,21 +264,35 @@ enum MacDiskSpace {
 
     private static let superblockType: UInt32 = 1, spaceManagerType: UInt32 = 5, checkpointMapType: UInt32 = 0xc
 
-    private static func containerFree(fd: Int32, start: Int64, length: Int64) -> Int64? {
-        guard let head = try? GPT.pread(fd, 4096, at: start), isSuperblock(head) else { return nil }
-        let size = Int(GPT.u32(head, 36)), descriptors = GPT.u32(head, 104), base = GPT.u64(head, 112)
-        // The high bit says the checkpoint area is in pieces, found through a tree. macOS's own installs don't have that.
-        guard size >= 4096, size <= 65536, size & (size - 1) == 0, descriptors > 0, descriptors < 65536 else { return nil }
+    /// What the newest checkpoint of a container points at.
+    private struct Container {
+        let fd: Int32, start: Int64, length: Int64
+        let size: Int               // of a block
+        var superblock: [UInt8] = []
+        var spaceManager: [UInt8] = []
 
         func block(_ at: Int64, count: Int = 1) -> [UInt8]? {
             guard at > 0, count > 0, at < length / Int64(size) - Int64(count) else { return nil }
             return try? GPT.pread(fd, size * count, at: start + at * Int64(size))
         }
+    }
+
+    private static func containerFree(fd: Int32, start: Int64, length: Int64) -> Int64? {
+        guard let c = open(fd: fd, start: start, length: length) else { return nil }
+        return GPT.u64(c.spaceManager, 72) * Int64(c.size)
+    }
+
+    private static func open(fd: Int32, start: Int64, length: Int64) -> Container? {
+        guard let head = try? GPT.pread(fd, 4096, at: start), isSuperblock(head) else { return nil }
+        let size = Int(GPT.u32(head, 36)), descriptors = GPT.u32(head, 104), base = GPT.u64(head, 112)
+        // The high bit says the checkpoint area is in pieces, found through a tree. macOS's own installs don't have that.
+        guard size >= 4096, size <= 65536, size & (size - 1) == 0, descriptors > 0, descriptors < 65536 else { return nil }
+        var c = Container(fd: fd, start: start, length: length, size: size)
 
         // The newest whole superblock in the checkpoint area.
         var newest: [UInt8]?
         for i in 0..<Int64(descriptors) {
-            guard let b = block(base + i), isSuperblock(b), GPT.u64(b, 16) > (newest.map { GPT.u64($0, 16) } ?? -1), checks(b) else { continue }
+            guard let b = c.block(base + i), isSuperblock(b), GPT.u64(b, 16) > (newest.map { GPT.u64($0, 16) } ?? -1), checks(b) else { continue }
             newest = b
         }
         guard let sb = newest else { return nil }
@@ -287,20 +301,130 @@ enum MacDiskSpace {
 
         // Its checkpoint's maps say where the space manager was written.
         for i in 0..<count {
-            guard let map = block(base + (index + i) % Int64(descriptors)), GPT.u32(map, 24) & 0xffff == checkpointMapType, checks(map) else { continue }
+            guard let map = c.block(base + (index + i) % Int64(descriptors)), GPT.u32(map, 24) & 0xffff == checkpointMapType, checks(map) else { continue }
             let entries = Int(GPT.u32(map, 36))
             guard 40 + entries * 40 <= size else { return nil }
             for e in 0..<entries where GPT.u64(map, 40 + e * 40 + 24) == spaceManager {
                 let o = 40 + e * 40, bytes = Int(GPT.u32(map, o + 8))
                 guard bytes >= size, bytes % size == 0, bytes <= 64 << 20,
-                      let sm = block(GPT.u64(map, o + 32), count: bytes / size),
+                      let sm = c.block(GPT.u64(map, o + 32), count: bytes / size),
                       GPT.u32(sm, 24) & 0xffff == spaceManagerType, checks(sm) else { return nil }
                 let free = GPT.u64(sm, 72), total = GPT.u64(sm, 48)
                 guard free >= 0, total > 0, free <= total, total <= length / Int64(size) else { return nil }
-                return free * Int64(size)
+                c.superblock = sb
+                c.spaceManager = sm
+                return c
             }
         }
         return nil
+    }
+
+    private static let chunkListType: UInt32 = 7, chunkListsType: UInt32 = 6
+
+    /// The parts of the image that hold nothing macOS still needs, as byte ranges of the file, or nil if any of it is not
+    /// what it should be. A block is free when its bit is clear in the bitmap the newest checkpoint points at (blocks let
+    /// go since the one before are still marked: APFS keeps those in its free queue). Bitmaps have no checksum, so each
+    /// one's count of free blocks has to be the one noted beside it, and all of them together the container's.
+    static func freeRanges(path: String) -> [Range<Int64>]? {
+        let fd = Darwin.open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard let gpt = try? GPT.read(fd: fd, diskBytes: nil),
+              let part = gpt.entries.filter({ $0.type == GPT.appleAPFS }).max(by: { $0.last - $0.first < $1.last - $1.first }),
+              let c = open(fd: fd, start: part.first * gpt.sector, length: (part.last - part.first + 1) * gpt.sector)
+        else { return nil }
+        let sm = c.spaceManager, size = Int64(c.size)
+        let total = GPT.u64(sm, 48), chunks = GPT.u64(sm, 56), lists = Int(GPT.u32(sm, 64)), listLists = Int(GPT.u32(sm, 68))
+        let free = GPT.u64(sm, 72), table = Int(GPT.u32(sm, 80)), perChunk = Int64(GPT.u32(sm, 36))
+        // One device (no Fusion drive), and one bitmap block for each chunk.
+        guard Int(GPT.u32(sm, 32)) == c.size, GPT.u64(sm, 96) == 0, perChunk == size * 8, chunks == (total + perChunk - 1) / perChunk,
+              lists > 0, table > 0 else { return nil }
+
+        func addresses(_ bytes: [UInt8], _ offset: Int, _ count: Int) -> [Int64]? {
+            guard offset + count * 8 <= bytes.count else { return nil }
+            return (0..<count).map { GPT.u64(bytes, offset + $0 * 8) }
+        }
+        var at: [Int64] = []
+        if listLists == 0 {
+            guard let direct = addresses(sm, table, lists) else { return nil }
+            at = direct
+        } else {
+            guard let outer = addresses(sm, table, listLists) else { return nil }
+            for a in outer {
+                guard let b = c.block(a), GPT.u32(b, 24) & 0xffff == chunkListsType, checks(b),
+                      let inner = addresses(b, 40, Int(GPT.u32(b, 36))) else { return nil }
+                at += inner
+            }
+        }
+        guard at.count == lists else { return nil }
+
+        var ranges: [Range<Int64>] = [], found: Int64 = 0, next: Int64 = 0
+        func add(_ from: Int64, _ to: Int64) { // in blocks
+            if let last = ranges.last, last.upperBound == from { ranges[ranges.count - 1] = last.lowerBound..<to } else { ranges.append(from..<to) }
+        }
+        for a in at {
+            guard let list = c.block(a), GPT.u32(list, 24) & 0xffff == chunkListType, checks(list) else { return nil }
+            let count = Int(GPT.u32(list, 36))
+            guard count > 0, 40 + count * 32 <= c.size else { return nil }
+            for i in 0..<count {
+                let o = 40 + i * 32
+                let first = GPT.u64(list, o + 8), blocks = Int64(GPT.u32(list, o + 16) & 0xfffff), freeHere = Int64(GPT.u32(list, o + 20) & 0xfffff)
+                let bitmap = GPT.u64(list, o + 24)
+                guard first == next, blocks > 0, blocks <= perChunk, freeHere <= blocks, first + blocks <= total else { return nil }
+                next = first + blocks
+                found += freeHere
+                if bitmap == 0 { // never used
+                    guard freeHere == blocks else { return nil }
+                    add(first, first + blocks)
+                    continue
+                }
+                guard let bits = c.block(bitmap) else { return nil }
+                var clear: Int64 = 0, run: Int64 = -1
+                for b in 0..<blocks {
+                    if bits[Int(b >> 3)] & (1 << UInt8(b & 7)) == 0 {
+                        clear += 1
+                        if run < 0 { run = b }
+                    } else if run >= 0 {
+                        add(first + run, first + b)
+                        run = -1
+                    }
+                }
+                if run >= 0 { add(first + run, first + blocks) }
+                guard clear == freeHere else { return nil }
+            }
+        }
+        guard next == total, found == free else { return nil }
+        // What the container starts from must never be among them.
+        let sb = c.superblock
+        let kept = [0..<Int64(1), GPT.u64(sb, 112)..<GPT.u64(sb, 112) + Int64(GPT.u32(sb, 104)), GPT.u64(sb, 120)..<GPT.u64(sb, 120) + Int64(GPT.u32(sb, 108) & 0x7fff_ffff)]
+        guard !ranges.contains(where: { r in kept.contains { $0.overlaps(r) } }) else { return nil }
+        return ranges.map { c.start + $0.lowerBound * size..<c.start + $0.upperBound * size }
+    }
+
+    /// Gives the storage behind a stopped Mac's free blocks back to the device: files deleted in macOS leave their bytes in
+    /// the image, because the virtual disk has no TRIM. Returns the bytes given back. Nothing is changed unless all of the
+    /// disk's bookkeeping was understood first.
+    static func compact(path: String, progress: ((Double) -> Void)? = nil) throws -> Int64 {
+        guard let ranges = freeRanges(path: path) else {
+            throw DiskGrowth.Failure(description: "The disk's free space could not be read safely. Start the Mac, shut it down from its Apple menu, and try again.")
+        }
+        let fd = Darwin.open(path, O_RDWR)
+        guard fd >= 0 else { throw DiskGrowth.Failure(description: "The disk could not be opened (\(String(cString: strerror(errno)))).") }
+        defer { close(fd) }
+        func held() -> Int64 { var st = stat(); return fstat(fd, &st) == 0 ? Int64(st.st_blocks) * 512 : 0 }
+        let before = held(), unit: Int64 = 16384
+        for (i, r) in ranges.enumerated() {
+            let from = (r.lowerBound + unit - 1) / unit * unit, to = r.upperBound / unit * unit
+            if to - from >= 65536 { // smaller ones would only leave the file in pieces
+                var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: off_t(from), fp_length: off_t(to - from))
+                guard fcntl(fd, F_PUNCHHOLE, &hole) == 0 else {
+                    throw DiskGrowth.Failure(description: "The storage could not be given back (\(String(cString: strerror(errno)))).")
+                }
+            }
+            if i % 256 == 0 { progress?(Double(i) / Double(ranges.count)) }
+        }
+        if fcntl(fd, F_FULLFSYNC) != 0 { fsync(fd) }
+        return max(before - held(), 0)
     }
 
     private static func isSuperblock(_ b: [UInt8]) -> Bool {

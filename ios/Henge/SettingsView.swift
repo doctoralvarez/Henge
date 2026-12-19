@@ -73,6 +73,7 @@ struct SettingsView: View {
                 .listRowBackground(Desk.card)
                 Section("Session controls") {
                     NavigationLink("Choose and arrange the buttons") { SessionToolbarEditor() }
+                    NavigationLink("My commands") { CommandLibraryView() }
                     Toggle("⌥ Tab switches apps on the Mac", isOn: $optionTab)
                     Text("With a keyboard attached. iPadOS keeps ⌘ Tab for itself, so ⌥ Tab stands in for it: hold ⌥ and press Tab as you would with ⌘. ⌃⌥Q is ⌘Q on the Mac.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -142,7 +143,7 @@ struct SettingsView: View {
                 Section("In the background") {
                     Toggle("Keep the Mac running", isOn: $keepRunning)
                     if keepRunning { Toggle("Also use location", isOn: $keepRunningLocation) }
-                    Text("The Mac goes on working while you use another app: Henge plays silence so iOS doesn't pause it. Its screen isn't drawn until you are back. This uses more battery, and iOS can still close Henge when memory is short, which turns the Mac off at once. If that happens, location is a second way to stay open; Henge doesn't keep or send it. While this is on, Instant Resume doesn't save the Mac. Applies the next time a Mac starts.")
+                    Text("The Mac goes on working while you use another app: Henge plays silence so iOS doesn't pause it. Its screen isn't drawn until you are back. This uses more battery, and iOS can still close Henge when memory is short, which turns the Mac off at once. If that happens, location is a second way to stay open; Henge doesn't keep or send it. Applies the next time a Mac starts.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
@@ -156,7 +157,7 @@ struct SettingsView: View {
                 .listRowBackground(Desk.card)
                 Section("Instant Resume") {
                     Toggle("Resume where you left off", isOn: $instantResume)
-                    Text("When you leave Henge, the running Mac is saved to storage, and opening it again picks up where it was in a few seconds, even after iOS closes Henge. The save is about the size of the Mac's memory in use, compressed. The Mac pauses while Henge is in the background, so its sound stops. Experimental.")
+                    Text("When you leave Henge, the running Mac is saved to storage, and opening it again picks up where it was in a few seconds, even after iOS closes Henge. The save is about the size of the Mac's memory in use, compressed. With Keep the Mac running on, it goes on working instead, and is saved and paused once it has had nothing to do for 10 minutes, or before iOS closes Henge for want of memory. Update Henge only with the Mac shut down: a new version can't pick up an old save. Experimental.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)

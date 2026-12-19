@@ -85,6 +85,19 @@ final class PasteToMac: ObservableObject {
         }
     }
 
+    /// Text of Henge's own at the Mac's cursor, with a Return after it if asked.
+    func put(_ text: String, thenReturn: Bool) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            if await send(text), thenReturn {
+                try? await Task.sleep(nanoseconds: 700_000_000) // the paste first
+                Keys.press(Keys.enter)
+            }
+            busy = false
+        }
+    }
+
     /// A picture, as PNG. Only a helper that knows pictures can take it: there is no typing one.
     private func pasteImage(_ board: UIPasteboard) {
         let seen = henge_share_image_seen()
@@ -113,7 +126,7 @@ final class PasteToMac: ObservableObject {
         }
     }
 
-    private func send(_ text: String) async {
+    @discardableResult private func send(_ text: String) async -> Bool {
         if !Sharing.helperRunning && UserDefaults.standard.bool(forKey: Self.helperKnownKey) {
             _ = await wait(10) { Sharing.helperRunning }
         }
@@ -121,24 +134,25 @@ final class PasteToMac: ObservableObject {
             // Typed, as far as the keyboard can: a Return could send or run something half way.
             guard Keys.canType(text) else {
                 show(L("This text needs sharing set up on the Mac: see Details, Sharing."))
-                return
+                return false
             }
             AppSwitcher.shared.finish()
             StickyKeys.shared.releaseAll()
             await Keys.typeSlowly(text)
-            return
+            return true
         }
         UserDefaults.standard.set(true, forKey: Self.helperKnownKey)
         henge_share_set_clipboard(text)
         // Not before the Mac has it, or Command-V would paste what it had before.
         guard await wait(15, { henge_share_clipboard_delivered() != 0 }) else {
             show(L("The Mac didn't take the text in time. Try again."))
-            return
+            return false
         }
         try? await Task.sleep(nanoseconds: 400_000_000) // the helper has it; now onto the Mac's clipboard
         AppSwitcher.shared.finish()
         StickyKeys.shared.releaseAll()
         Keys.chord(Keys.command, "v")
+        return true
     }
 
     private func wait(_ seconds: Double, _ done: () -> Bool) async -> Bool {

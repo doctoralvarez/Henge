@@ -44,6 +44,7 @@ struct RootView: View {
 
     @ObservedObject private var machines = Machines.shared
     @ObservedObject private var jit = JITCoordinator.shared
+    @ObservedObject private var launcher = MacLauncher.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var running: VirtualMac?
     @State private var tab = Tab.macs
@@ -93,6 +94,11 @@ struct RootView: View {
                 do { try await Task.sleep(nanoseconds: 100_000_000) }
                 catch { return } // going into the background cancels this wait
             }
+        }
+        .task(id: launcher.request) { // Siri or a shortcut
+            guard let request = launcher.request, running == nil, let mac = await launcher.prepare(request), running == nil else { return }
+            tab = .macs
+            running = mac
         }
         .onChange(of: jit.attachGeneration) { _ in JITBootstrap.prewarm() } // the built-in helper attached
         .task { // testing only: HENGE_AUTOPILOT

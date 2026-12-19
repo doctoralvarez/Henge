@@ -42,6 +42,10 @@ struct SessionView: View {
     @AppStorage("henge.tips.stillWallpaperShown") private var stillWallpaperTipShown = false
     @State private var showWallpaperTip = false
     @State private var confirmStop = false
+    @State private var showTools = false
+    @State private var showCommands = false
+    @State private var suspending = false
+    @State private var bootCPUs = 0
     @State private var zoomCentre = CGPoint(x: 0.5, y: 0.5) // where the zoomed view is, 0...1 of the Mac's screen
     @State private var map: UIImage?
     @State private var zoomFollowing: Task<Void, Never>?
@@ -180,11 +184,14 @@ struct SessionView: View {
         .statusBarHidden(zoomed || Device.isPad)
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showDetails) { details }
+        .modifier(MacFileDrop(allowed: state == 1))
+        .modifier(SessionSheets(tools: $showTools, commands: $showCommands, typeOnMac: typeAfterClosing))
         .confirmationDialog("Shut down \(mac.name)?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Shut Down macOS") { askToShutDown() }
+            Button("Suspend") { suspend() }
             Button("Turn Off Now", role: .destructive) { finish() }
         } message: {
-            Text("Shut Down macOS lets the Mac close its apps and save first. Turn Off Now is like pulling its plug: anything not saved is lost, and apps you had closed may open again.")
+            Text("Shut Down macOS lets the Mac close its apps and save first. Suspend saves it as it is, to go on from there next time. Turn Off Now is like pulling its plug: anything not saved is lost, and apps you had closed may open again.")
         }
         .onChange(of: zoomed) { on in
             zoomFollowing?.cancel()
@@ -203,9 +210,12 @@ struct SessionView: View {
             VolumeClicks.shared.releaseButtons()
             if BackgroundKeeper.enabled { return } // the Mac keeps running
             if phase == .inactive { InstantResume.pause() }
-            if phase == .background && bootRAM > 0 { InstantResume.suspend(mac, ramMB: bootRAM, cpus: cpus) }
+            if phase == .background && bootRAM > 0 { InstantResume.suspend(mac, ramMB: bootRAM, cpus: bootCPUs) }
         }
         .onChange(of: showDetails) { showing in
+            if showing { AppSwitcher.shared.finish(); HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
+        }
+        .onChange(of: showTools || showCommands) { showing in
             if showing { AppSwitcher.shared.finish(); HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
         }
         .onChange(of: confirmStop) { showing in
@@ -234,7 +244,7 @@ struct SessionView: View {
     }
 
     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
-    private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil }
+    private var pointerNeeded: Bool { state == 2 || showDetails || showTools || showCommands || confirmStop || error != nil }
 
     // MARK: Layout
 
@@ -392,6 +402,8 @@ struct SessionView: View {
         case .missionControl: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.control], Keys.up) }
         case .screenshot: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.shift, Keys.command], Keys.five) }
         case .forceQuit: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.option, Keys.command], Keys.escape) }
+        case .commands: commandsTool(tint: tint)
+        case .tools: tool(kind.symbol, kind.title, tint: MacHelper.shared.runners.contains(where: \.busy) ? Desk.accentLight : tint) { showTools = true }
         case .details: tool(kind.symbol, kind.title, tint: tint) { showDetails = true }
         case .power: tool(kind.symbol, kind.title, tint: Desk.bad) { stopTapped() }
         }
@@ -434,6 +446,24 @@ struct SessionView: View {
             if !HardwareMouse.shared.ownsTap(on: "Quit app") { switcher.command("q") }
         }
         .accessibilityLabel("Quit the app in front on the Mac")
+    }
+
+    /// The saved commands; the one picked goes to the Mac's cursor.
+    private func commandsTool(tint: Color) -> some View {
+        Menu {
+            ForEach(CommandLibrary.shared.all) { command in
+                Button(command.title.isEmpty ? command.text : command.title) { CommandLibrary.shared.send(command) }
+            }
+            Divider()
+            Button("Edit…", systemImage: "pencil") { showCommands = true }
+        } label: {
+            Image(systemName: "terminal")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(minWidth: 32, maxWidth: 44, minHeight: 44, maxHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("My commands")
     }
 
     /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
@@ -724,11 +754,14 @@ struct SessionView: View {
             henge_vm_set_identity(nil, nil, nil)
         }
         var rc: Int32 = -1
-        if InstantResume.enabled, let at = InstantResume.saved(for: mac, ramMB: ram, cpus: cpus) {
+        // A saved Mac goes on with what it was saved with.
+        let saved = InstantResume.savedLaunch(of: mac)
+        var launch = saved ?? (ramMB: ram, cpus: cpus)
+        if let at = InstantResume.saved(for: mac, ramMB: launch.ramMB, cpus: launch.cpus) {
             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
             let t0 = Date()
-            rc = henge_vm_resume(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, mac.seed, ram, Int32(cpus),
-                                 InstantResume.file(for: mac).path, InstantResume.ident(for: mac, ramMB: ram, cpus: cpus), &buffer, buffer.count)
+            rc = henge_vm_resume(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, mac.seed, launch.ramMB, Int32(launch.cpus),
+                                 InstantResume.file(for: mac).path, InstantResume.ident(for: mac, ramMB: launch.ramMB, cpus: launch.cpus), &buffer, buffer.count)
             if rc == 0 {
                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
             } else {
@@ -738,13 +771,16 @@ struct SessionView: View {
         }
         InstantResume.discard(for: mac) /* used or out of date: the disk moves on from here */
         if rc != 0 {
+            launch = (ramMB: ram, cpus: cpus)
             rc = henge_vm_boot(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, mac.seed, ram, Int32(cpus), &buffer, buffer.count)
         }
         if rc != 0 {
             error = String(cString: buffer)
             return
         }
-        bootRAM = ram
+        bootRAM = launch.ramMB
+        bootCPUs = launch.cpus
+        BackgroundRest.shared.begin(mac, ramMB: launch.ramMB, cpus: launch.cpus)
         started = Date()
         var used = mac
         used.lastUsed = started
@@ -778,6 +814,8 @@ struct SessionView: View {
             if state == 2 {
                 typing = false
                 showDetails = false
+                showTools = false
+                showCommands = false
                 confirmStop = false
                 zoomFollowing?.cancel()
                 AppSwitcher.shared.finish()
@@ -818,30 +856,88 @@ struct SessionView: View {
         if state == 1 { confirmStop = true } else { close() }
     }
 
-    /// Presses the Mac's power button, as a person would. macOS shuts down by itself from there, and may ask first.
+    /// Asks the helper in macOS, which does what the Apple menu's Shut Down does; without it, or if it can't, the power key.
     private func askToShutDown() {
         AppSwitcher.shared.finish()
         StickyKeys.shared.releaseAll()
-        guard henge_vm_power_button(1) != 0 else {
-            _ = henge_vm_power_button(0)
-            // macOS has the button's interrupt off. The keyboard's power key still reaches it: with Control it is
-            // macOS's own "Are you sure you want to shut down your computer now?", which nothing is lost by.
-            henge_vm_key(Keys.control, 1)
-            Task {
-                try? await Task.sleep(nanoseconds: 60_000_000)
-                henge_vm_key(Keys.power, 1)
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                henge_vm_key(Keys.power, 0)
-                try? await Task.sleep(nanoseconds: 60_000_000)
-                henge_vm_key(Keys.control, 0)
-            }
-            paster.show(L("Choose Shut Down in the Mac's window. If none opens, use the Apple menu, Shut Down."))
+        let attempt = bootAttempt, helper = MacHelper.shared
+        guard henge_share_ask_seen() >= 0, henge_share_ask_seen() < 40 else {
+            Task { await pressPower() }
             return
         }
-        paster.show(L("Asked macOS to shut down. If it asks you, choose Shut Down there."))
+        helper.askToShutDown()
+        paster.show(L("Asked macOS to shut down."))
         Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            _ = henge_vm_power_button(0)
+            var told = false
+            let sent = Date()
+            while henge_vm_state() == 1, bootAttempt == attempt {
+                switch helper.shutdown {
+                case .asked:
+                    paster.show(L("macOS is closing its apps. If one asks to save, answer it there."))
+                    return
+                case .consent:
+                    if !told {
+                        told = true
+                        paster.show(L("On the Mac, let henge-agent control loginwindow. It asks only once."))
+                    }
+                    if Date().timeIntervalSince(sent) > 90 { return }
+                case .failed:
+                    await pressPower()
+                    return
+                case .waiting:
+                    if Date().timeIntervalSince(sent) > 10 { // it was heard from a moment ago, but doesn't answer
+                        await pressPower()
+                        return
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+    }
+
+    /// The Mac's power button, which macOS doesn't always listen to, then Control and the keyboard's power key, which opens
+    /// macOS's own Shut Down window. The keys are held for longer than a person would: an emulated Mac can be slow to look.
+    private func pressPower() async {
+        paster.show(L("Choose Shut Down in the Mac's window. If none opens, use the Apple menu, Shut Down."))
+        henge_vm_mouse_move(1, 0) // a display that is off takes the first key for itself
+        henge_vm_mouse_move(-1, 0)
+        let heard = henge_vm_power_button(1) != 0
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        _ = henge_vm_power_button(0)
+        if heard {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard henge_vm_state() == 1 else { return }
+        }
+        henge_vm_key(Keys.control, 1)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        henge_vm_key(Keys.power, 1)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        henge_vm_key(Keys.power, 0)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        henge_vm_key(Keys.control, 0)
+    }
+
+    /// Writes the Mac out as it is and closes it; Resume on the Home screen goes on from there.
+    private func suspend() {
+        guard !suspending, state == 1, bootRAM > 0 else { return }
+        suspending = true
+        AppSwitcher.shared.finish()
+        StickyKeys.shared.releaseAll()
+        MacPreview.saveNow(for: mac)
+        paster.show(L("Saving the Mac… keep Henge open."))
+        Task {
+            let problem = await InstantResume.save(mac, ramMB: bootRAM, cpus: bootCPUs, close: true)
+            suspending = false
+            if let problem { paster.show(L("The Mac could not be saved: %@", problem)) } else { close() }
+        }
+    }
+
+    /// Text for the Mac's cursor from a sheet, which has to be out of the way first.
+    private func typeAfterClosing(_ text: String) {
+        showTools = false
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            await Keys.typeSlowly(text)
         }
     }
 
@@ -852,5 +948,20 @@ struct SessionView: View {
         }
         InstantResume.discard(for: mac) /* turned off: nothing to pick up */
         close()
+    }
+}
+
+/// The session's smaller sheets, apart for the compiler's sake.
+private struct SessionSheets: ViewModifier {
+    @Binding var tools: Bool
+    @Binding var commands: Bool
+    let typeOnMac: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $tools) { MacToolsView(typeOnMac: typeOnMac) }
+            .sheet(isPresented: $commands) {
+                NavigationStack { CommandLibraryView() }
+            }
     }
 }

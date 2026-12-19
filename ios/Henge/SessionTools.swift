@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A button of the session's controls.
 enum SessionTool: String, CaseIterable, Identifiable, Codable {
-    case hide, keyboard, paste, apps, quit, zoom, build, spotlight, missionControl, screenshot, forceQuit, details, power
+    case hide, keyboard, paste, apps, quit, zoom, build, spotlight, missionControl, screenshot, forceQuit, commands, tools, details, power
     var id: String { rawValue }
 
     var title: String {
@@ -18,6 +18,8 @@ enum SessionTool: String, CaseIterable, Identifiable, Codable {
         case .missionControl: return L("Mission Control (⌃↑)")
         case .screenshot: return L("Screenshot (⇧⌘5)")
         case .forceQuit: return L("Force Quit (⌥⌘⎋)")
+        case .commands: return L("My commands")
+        case .tools: return L("Mac tools")
         case .details: return L("Details")
         case .power: return L("Shut down")
         }
@@ -36,6 +38,8 @@ enum SessionTool: String, CaseIterable, Identifiable, Codable {
         case .missionControl: return "rectangle.3.group"
         case .screenshot: return "camera.viewfinder"
         case .forceQuit: return "exclamationmark.octagon"
+        case .commands: return "terminal"
+        case .tools: return "wrench.and.screwdriver"
         case .details: return "info.circle"
         case .power: return "power"
         }

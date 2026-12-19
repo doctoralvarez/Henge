@@ -91,6 +91,34 @@ done:
 
 int hv_sparse_pack(const char *src, const char *dst) { return hv_sparse_pack_progress(src, dst, NULL, NULL); }
 
+int hv_sparse_verify(const char *src, const char *packed, void (*progress)(uint64_t, uint64_t, void *), void *opaque) {
+    int disk = open(src, O_RDONLY), in = open(packed, O_RDONLY), rc = -1;
+    uint8_t *a = malloc(CHUNK), *b = malloc(CHUNK);
+    struct stat st;
+    char magic[8];
+    uint64_t size, rec[2], past = 0;
+    if (disk < 0 || in < 0 || !a || !b || fstat(disk, &st) != 0) goto done;
+#ifdef F_NOCACHE
+    fcntl(in, F_NOCACHE, 1); /* from the drive, not from what was just written */
+#endif
+    if (read_all(in, magic, 8) || memcmp(magic, "HVSPARSE", 8) || read_all(in, &size, 8) || size != (uint64_t)st.st_size) goto done;
+    for (;;) {
+        if (read_all(in, rec, 16)) goto done;
+        if (!rec[1]) break; /* the end marker */
+        if (rec[1] > CHUNK || rec[0] < past || rec[0] > size || rec[1] > size - rec[0]) goto done;
+        if (read_all(in, a, rec[1]) || pread(disk, b, rec[1], (off_t)rec[0]) != (ssize_t)rec[1] || memcmp(a, b, rec[1])) goto done;
+        past = rec[0] + rec[1];
+        if (progress) progress(past, size, opaque);
+    }
+    rc = 0;
+done:
+    free(a);
+    free(b);
+    if (disk >= 0) close(disk);
+    if (in >= 0) close(in);
+    return rc;
+}
+
 int hv_sparse_unpack(const char *src, const char *dst, void (*progress)(uint64_t, uint64_t, void *), void *opaque) {
     int in = open(src, O_RDONLY), out = -1;
     struct stat st;

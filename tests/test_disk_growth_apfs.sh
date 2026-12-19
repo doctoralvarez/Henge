@@ -67,4 +67,38 @@ detach
 BEFORE=$GOT
 check_free
 [ $((BEFORE - GOT)) -ge 1500000000 ] # and it goes down as the Mac fills up
+# Compacting: a disk with many files and half of them deleted. First everything taken to
+# be free is written over, which macOS must not notice; then it is given back, and the image gets smaller.
+attach
+mkdir /Volumes/GrowMain/many
+for i in $(seq 600); do head -c $((RANDOM * 16 + 1)) /dev/urandom > /Volumes/GrowMain/many/$i; done
+dd if=/dev/urandom of=/Volumes/GrowMain/kept bs=1m count=100
+sync
+detach
+attach
+for i in $(seq 1 2 599); do rm /Volumes/GrowMain/many/$i; done
+rm /Volumes/GrowMain/c
+sums() { (cd /Volumes/GrowMain && find a kept many -type f | sort | xargs shasum -a 256 | shasum -a 256); }
+ALL=$(sums)
+detach
+build/test_disk_growth scribble "$IMG"
+FULL=$(du -k "$IMG" | cut -f1)
+attach
+diskutil verifyVolume /Volumes/GrowMain
+[ "$(sums)" = "$ALL" ]
+detach
+build/test_disk_growth compact "$IMG"
+SMALL=$(du -k "$IMG" | cut -f1)
+echo "image: $FULL KB, compacted $SMALL KB"
+[ "$SMALL" -lt 1200000 ] && [ $((FULL - SMALL)) -ge 3000000 ]
+attach
+diskutil verifyDisk "$DEV"
+diskutil verifyVolume /Volumes/GrowMain
+diskutil verifyVolume /Volumes/GrowTail
+[ "$(sums)" = "$ALL" ]
+[ "$(shasum -a 256 < /Volumes/GrowTail/b)" = "$SUM_B" ]
+dd if=/dev/urandom of=/Volumes/GrowMain/again bs=1m count=500 # and it can be used again
+diskutil verifyVolume /Volumes/GrowMain
+[ "$(sums)" = "$ALL" ]
+detach
 echo "disk growth on APFS ok"

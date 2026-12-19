@@ -1,7 +1,10 @@
 // Runs inside macOS on a Henge virtual Mac, as a LaunchAgent. It keeps the clipboard in step with the device,
 // and keeps the shared folder mounted. It talks to host/share.c at 10.0.2.4, which only exists inside Henge.
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #include <arpa/inet.h>
+#include <libproc.h>
+#include <mach/mach.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -140,6 +143,252 @@ static void checkClipboard(void) {
     });
 }
 
+// ---- what Henge asks for: a few fixed things, each done here in macOS ----
+
+static dispatch_queue_t worker; // one at a time: cleaning Xcode can take minutes
+static dispatch_queue_t reporter;
+static NSString *spotlight; // "on", "off" or "denied": what the last request came to
+
+static void report(NSDictionary *what) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:what options:0 error:NULL];
+    if (!json) return;
+    int status = 0;
+    request(@"PUT", @"/.henge/report", json, &status, NULL);
+}
+
+static int run(NSString *tool, NSArray<NSString *> *arguments) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:tool];
+    task.arguments = arguments;
+    task.standardInput = task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![task launchAndReturnError:NULL]) return -1;
+    [task waitUntilExit];
+    return task.terminationStatus;
+}
+
+// The same event as the Apple menu's Shut Down, once confirmed: each app is asked to quit, and can ask to save.
+// macOS asks the person once whether this helper may control loginwindow.
+static void shutDown(void) {
+    __attribute__((objc_precise_lifetime)) NSAppleEventDescriptor *loginwindow = [NSAppleEventDescriptor descriptorWithBundleIdentifier:@"com.apple.loginwindow"];
+    AEDesc target = *loginwindow.aeDesc;
+    OSStatus allowed = AEDeterminePermissionToAutomateTarget(&target, kCoreEventClass, kAEShutDown, false);
+    if (allowed == errAEEventWouldRequireUserConsent) {
+        report(@{@"kind" : @"shutdown", @"state" : @"consent"});
+        allowed = AEDeterminePermissionToAutomateTarget(&target, kCoreEventClass, kAEShutDown, true);
+    }
+    OSStatus result = allowed;
+    if (allowed == noErr) {
+        NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
+                                                                                 eventID:kAEShutDown
+                                                                        targetDescriptor:loginwindow
+                                                                                returnID:kAutoGenerateReturnID
+                                                                           transactionID:kAnyTransactionID];
+        result = AESendMessage(event.aeDesc, NULL, kAENoReply | kAENeverInteract, kAEDefaultTimeout);
+    }
+    report(@{@"kind" : @"shutdown", @"state" : result == noErr ? @"asked" : @"failed", @"code" : @(result)});
+}
+
+// What Xcode makes again by itself when it needs it. Never archives, nor anything of a project's own.
+static NSDictionary<NSString *, NSString *> *xcodeFolders(void) {
+    NSString *developer = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Developer"];
+    return @{
+        @"derived" : [developer stringByAppendingPathComponent:@"Xcode/DerivedData"],
+        @"support" : [developer stringByAppendingPathComponent:@"Xcode/iOS DeviceSupport"],
+        @"caches" : [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/com.apple.dt.Xcode"],
+        @"simcaches" : [developer stringByAppendingPathComponent:@"CoreSimulator/Caches"],
+    };
+}
+
+static unsigned long long sizeOf(NSString *folder) {
+    unsigned long long total = 0;
+    NSArray *keys = @[ NSURLTotalFileAllocatedSizeKey ];
+    NSDirectoryEnumerator *all = [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:folder]
+                                                    includingPropertiesForKeys:keys
+                                                                       options:0
+                                                                  errorHandler:^BOOL(NSURL *url, NSError *error) { (void)url, (void)error; return YES; }];
+    for (NSURL *url in all) @autoreleasepool {
+            NSNumber *size = nil;
+            if ([url getResourceValue:&size forKey:NSURLTotalFileAllocatedSizeKey error:NULL]) total += size.unsignedLongLongValue;
+        }
+    return total;
+}
+
+static void scanXcode(NSNumber *freed) {
+    NSMutableArray *items = [NSMutableArray array];
+    [xcodeFolders() enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *folder, BOOL *stop) {
+        (void)stop;
+        [items addObject:@{@"id" : name, @"bytes" : @(sizeOf(folder))}];
+    }];
+    NSMutableDictionary *answer = [@{@"kind" : @"xcode", @"items" : items} mutableCopy];
+    if (freed) answer[@"freed"] = freed;
+    report(answer);
+}
+
+static void cleanXcode(NSArray<NSString *> *names) {
+    unsigned long long freed = 0;
+    for (NSString *name in names) {
+        if ([name isEqualToString:@"simulators"]) { // those whose iOS is no longer installed
+            run(@"/usr/bin/xcrun", @[ @"simctl", @"delete", @"unavailable" ]);
+            continue;
+        }
+        NSString *folder = xcodeFolders()[name];
+        if (!folder) continue;
+        unsigned long long before = sizeOf(folder);
+        NSFileManager *files = NSFileManager.defaultManager;
+        for (NSString *item in [files contentsOfDirectoryAtPath:folder error:NULL])
+            [files removeItemAtPath:[folder stringByAppendingPathComponent:item] error:NULL];
+        unsigned long long after = sizeOf(folder);
+        if (before > after) freed += before - after;
+    }
+    scanXcode(@(freed));
+}
+
+static BOOL spotlightIsOff(void) {
+    NSTask *task = [NSTask new];
+    NSPipe *pipe = [NSPipe pipe];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/mdutil"];
+    task.arguments = @[ @"-s", @"/" ];
+    task.standardInput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    task.standardOutput = pipe;
+    if (![task launchAndReturnError:NULL]) return NO;
+    NSData *said = [pipe.fileHandleForReading readDataToEndOfFileAndReturnError:NULL];
+    [task waitUntilExit];
+    return said && [[[NSString alloc] initWithData:said encoding:NSUTF8StringEncoding] containsString:@"disabled"];
+}
+
+static void setSpotlight(BOOL on) {
+    if (!on && spotlightIsOff()) {
+        @synchronized(worker) { spotlight = @"already"; }
+        return;
+    }
+    int done = run(@"/usr/bin/sudo", @[ @"-n", @"/usr/bin/mdutil", @"-a", @"-i", on ? @"on" : @"off" ]);
+    @synchronized(worker) { spotlight = done == 0 ? (on ? @"on" : @"off") : @"denied"; }
+}
+
+// ---- GitHub's runners on this Mac ----
+
+static NSString *tail(NSString *path, unsigned long long most) {
+    NSFileHandle *file = [NSFileHandle fileHandleForReadingAtPath:path];
+    unsigned long long end = 0;
+    if (![file seekToEndReturningOffset:&end error:NULL]) return nil;
+    [file seekToOffset:end > most ? end - most : 0 error:NULL];
+    NSData *data = [file readDataToEndOfFileAndReturnError:NULL];
+    [file closeAndReturnError:NULL];
+    // Latin-1 takes a piece cut in the middle of a character.
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+}
+
+static NSString *match(NSString *text, NSString *pattern, BOOL last) {
+    if (!text) return nil;
+    NSRegularExpression *find = [NSRegularExpression regularExpressionWithPattern:pattern options:NSRegularExpressionCaseInsensitive error:NULL];
+    NSArray<NSTextCheckingResult *> *all = [find matchesInString:text options:0 range:NSMakeRange(0, text.length)];
+    NSTextCheckingResult *one = last ? all.lastObject : all.firstObject;
+    return one ? [text substringWithRange:[one rangeAtIndex:1]] : nil;
+}
+
+// The newest of the runner's logs of one kind: their names have the time they were started.
+static NSString *newestLog(NSString *root, NSString *prefix) {
+    NSString *folder = [root stringByAppendingPathComponent:@"_diag"], *newest = nil;
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL])
+        if ([name hasPrefix:prefix] && (!newest || [name compare:newest] == NSOrderedDescending)) newest = name;
+    return newest ? [folder stringByAppendingPathComponent:newest] : nil;
+}
+
+static NSArray *runners(void) {
+    int room = proc_listallpids(NULL, 0);
+    if (room <= 0) return @[];
+    NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)(room + 64) * sizeof(pid_t)];
+    pid_t *pids = buffer.mutableBytes;
+    int count = proc_listallpids(pids, (int)buffer.length);
+    NSMutableSet *listening = [NSMutableSet set], *working = [NSMutableSet set];
+    for (int i = 0; i < count; i++) {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        if (proc_pidpath(pids[i], path, sizeof path) <= 0) continue;
+        NSString *tool = @(path);
+        BOOL listener = [tool hasSuffix:@"/Runner.Listener"];
+        if (!listener && ![tool hasSuffix:@"/Runner.Worker"]) continue;
+        [listener ? listening : working addObject:tool.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent];
+    }
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *root in [listening.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *about = [NSString stringWithContentsOfFile:[root stringByAppendingPathComponent:@".runner"] encoding:NSUTF8StringEncoding error:NULL];
+        NSMutableDictionary *one = [@{@"name" : match(about, @"\"agentName\"\\s*:\\s*\"([^\"]+)\"", NO) ?: root.lastPathComponent} mutableCopy];
+        BOOL busy = [working containsObject:root];
+        one[@"busy"] = @(busy);
+        NSString *log = newestLog(root, @"Worker_");
+        if (busy && log) {
+            // The job's description is at the start of the log, the step it is at near the end.
+            NSFileHandle *file = [NSFileHandle fileHandleForReadingAtPath:log];
+            NSData *head = [file readDataUpToLength:4 << 20 error:NULL];
+            [file closeAndReturnError:NULL];
+            NSString *text = head ? ([[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:head encoding:NSISOLatin1StringEncoding]) : nil;
+            NSString *job = match(text, @"\"jobDisplayName\"\\s*:\\s*\"([^\"]+)\"", NO);
+            NSString *step = match(tail(log, 512 << 10), @"Processing step: DisplayName='([^'\n]+)'", YES);
+            if (job) one[@"job"] = job;
+            if (step) one[@"step"] = step;
+        } else if (!busy) {
+            NSString *line = match(tail(newestLog(root, @"Runner_"), 64 << 10), @"completed with result: (\\w+)", YES);
+            if (line) one[@"result"] = line;
+        }
+        [found addObject:one];
+    }
+    return found;
+}
+
+// How busy the processors were since the last time, 0 to 100.
+static int cpuBusy(void) {
+    static natural_t before[CPU_STATE_MAX];
+    host_cpu_load_info_data_t now;
+    mach_msg_type_number_t n = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&now, &n) != KERN_SUCCESS) return -1;
+    natural_t all = 0, idle = now.cpu_ticks[CPU_STATE_IDLE] - before[CPU_STATE_IDLE];
+    for (int i = 0; i < CPU_STATE_MAX; i++) all += now.cpu_ticks[i] - before[i];
+    memcpy(before, now.cpu_ticks, sizeof before);
+    return all ? (int)(100 - 100ull * idle / all) : -1;
+}
+
+static void reportStatus(void) {
+    NSMutableDictionary *status = [@{@"kind" : @"status", @"cpu" : @(cpuBusy()), @"runners" : runners()} mutableCopy];
+    @synchronized(worker) { if (spotlight) status[@"spotlight"] = spotlight; }
+    report(status);
+}
+
+static void act(NSString *ask) {
+    if ([ask isEqualToString:@"shutdown"]) {
+        // Not behind a cleaning that takes its time.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool { shutDown(); } });
+        return;
+    }
+    dispatch_async(worker, ^{
+        @autoreleasepool {
+            if ([ask isEqualToString:@"xcode scan"]) scanXcode(nil);
+            else if ([ask hasPrefix:@"xcode clean "]) cleanXcode([[ask substringFromIndex:12] componentsSeparatedByString:@","]);
+            else if ([ask isEqualToString:@"spotlight off"] || [ask isEqualToString:@"spotlight on"]) {
+                setSpotlight([ask hasSuffix:@"on"]);
+                dispatch_async(reporter, ^{ @autoreleasepool { reportStatus(); } });
+            }
+        }
+    });
+}
+
+static void followAsks(void) {
+    unsigned long seq = 0;
+    for (BOOL first = YES;; first = NO) {
+        @autoreleasepool {
+            int status = 0;
+            unsigned long now = seq;
+            NSData *body = request(@"GET", [NSString stringWithFormat:@"/.henge/ask?since=%lu", first ? ULONG_MAX >> 1 : seq], nil, &status, &now);
+            if (!body || status == 404) { // not reachable, or a Henge without this
+                sleep(status == 404 ? 60 : 5);
+                continue;
+            }
+            BOOL news = !first && status == 200 && now != seq && body.length;
+            seq = now;
+            if (news) act([[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] ?: @"");
+        }
+    }
+}
+
 static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Henge"]; }
 
 // The shared folder, at ~/Henge. mount_webdav needs an empty folder it owns, and is a no-op failure if it is mounted.
@@ -162,6 +411,13 @@ int main(void) {
         lastChange = NSPasteboard.generalPasteboard.changeCount;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followImages(); });
+        worker = dispatch_queue_create("com.henge.agent.worker", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
+        reporter = dispatch_queue_create("com.henge.agent.reporter", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followAsks(); });
+        dispatch_source_t beat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, reporter);
+        dispatch_source_set_timer(beat, DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC, 2 * NSEC_PER_SEC);
+        dispatch_source_set_event_handler(beat, ^{ @autoreleasepool { reportStatus(); } });
+        dispatch_resume(beat);
         keepMounted();
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
         [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];

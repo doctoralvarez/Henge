@@ -21,6 +21,75 @@ enum GuestMemory {
     }
 }
 
+/// Carries a C callback's progress to the screen, a hundred steps at most.
+final class ProgressBox: @unchecked Sendable {
+    private let report: @MainActor (Double) -> Void
+    private let parts: Double
+    private var last = -1
+    var part = 0.0
+
+    init(report: @escaping @MainActor (Double) -> Void, parts: Int) {
+        self.report = report
+        self.parts = Double(parts)
+    }
+
+    func at(_ fraction: Double) {
+        let now = (part + fraction) / parts, step = Int(now * 100)
+        guard step != last else { return }
+        last = step
+        let report = report
+        Task { @MainActor in report(now) }
+    }
+}
+
+/// Where each Mac's backups go, and which ones Henge has made there.
+enum Backups {
+    private static let folderKey = "henge.backup.folder", madeKey = "henge.backup.made", dateKey = "henge.backup.date"
+    static let remindKey = "henge.backup.remind"
+    static let interval: TimeInterval = 7 * 86400
+    private static let keep = 2
+
+    static func choose(_ folder: URL) throws {
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        UserDefaults.standard.set(try folder.bookmarkData(), forKey: folderKey)
+    }
+
+    /// Nil when none was chosen, or the drive isn't connected.
+    static var folder: URL? {
+        guard let data = UserDefaults.standard.data(forKey: folderKey) else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
+        if stale { try? choose(url) }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func last(for mac: UUID) -> Date? { UserDefaults.standard.object(forKey: "\(dateKey).\(mac)") as? Date }
+
+    static func isDue(_ mac: VirtualMac) -> Bool {
+        guard UserDefaults.standard.object(forKey: remindKey) as? Bool ?? true, mac.lastUsed != nil else { return false }
+        return Date().timeIntervalSince(last(for: mac.id) ?? .distantPast) > interval
+    }
+
+    /// Notes a finished backup. Returns the names of the ones in the same folder that are now too many.
+    static func record(_ name: String, for mac: UUID, in folder: URL) -> [String] {
+        let defaults = UserDefaults.standard, key = "\(madeKey).\(mac)"
+        // As "folder\tname": a backup on another drive is not this one's to remove.
+        let prefix = folder.path + "\t"
+        var made = defaults.stringArray(forKey: key) ?? []
+        made.removeAll { $0 == prefix + name }
+        made.append(prefix + name)
+        let here = made.filter { $0.hasPrefix(prefix) }
+        let old = Array(here.dropLast(keep))
+        made.removeAll { old.contains($0) }
+        defaults.set(made, forKey: key)
+        defaults.set(Date(), forKey: "\(dateKey).\(mac)")
+        return old.map { String($0.dropFirst(prefix.count)) }
+    }
+}
+
 /// machine.json in an exported folder (tools/export_ios.sh writes it).
 private struct MachineFile: Codable {
     var name: String?
@@ -51,6 +120,11 @@ final class Machines: ObservableObject {
     /// While a Mac is being exported: its name and how far along.
     @Published private(set) var exporting: String?
     @Published private(set) var exported: Double = 0
+    /// What is being done to a stopped Mac's disk (a backup, compacting), for the screen, and how far along. No Mac
+    /// starts meanwhile.
+    @Published private(set) var working: String?
+    @Published private(set) var worked: Double = 0
+    var busy: Bool { working != nil || exporting != nil || importing != nil }
     /// The last finished export, ready to be moved out of Henge.
     @Published var lastExport: URL?
 
@@ -185,7 +259,7 @@ final class Machines: ObservableObject {
     /// in Documents/Exports, which the Files app can reach. Deleting Henge deletes that folder too,
     /// so it has to be moved out of Henge before a reinstall that replaces the app's data.
     func export(_ mac: VirtualMac) {
-        guard exporting == nil, importing == nil else { return }
+        guard !busy else { return }
         exporting = mac.name
         exported = 0
         lastExport = nil
@@ -203,21 +277,84 @@ final class Machines: ObservableObject {
         }
     }
 
-    private func writeExport(_ mac: VirtualMac) async throws -> URL {
-        let fm = FileManager.default
-        let exports = Self.inbox.appendingPathComponent("Exports", isDirectory: true)
-        let safeName = mac.name.replacingOccurrences(of: "/", with: "-")
-        let final = exports.appendingPathComponent(safeName, isDirectory: true)
-        // Not under its final name until it is whole, so a cut-short export can't be mistaken for a Mac.
-        let partial = exports.appendingPathComponent(safeName + ".partial", isDirectory: true)
-        try? fm.removeItem(at: partial)
-        try? fm.removeItem(at: final)
-        let used = (try? mac.disk.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0
-        let free = (try? Self.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
-        let needed = Int64(used) + (256 << 20)
-        if free > 0 && free < needed {
-            throw message("Exporting \(mac.name) needs about \(ByteText.string(UInt64(needed))) free; this \(Device.name) has \(ByteText.string(UInt64(free))). Deleting a downloaded macOS installer (Install macOS, swipe it) frees about 16 GB.")
+    /// One job on a stopped Mac's disk at a time, with the screen kept on: a locked one would suspend Henge mid-way.
+    private func work<T>(_ text: String, _ job: () async throws -> T) async throws -> T {
+        guard !busy else { throw message(L("Henge is busy with another Mac's disk. Try again when it is done.")) }
+        guard ![1, 3, 4].contains(henge_vm_state()) else { throw message(L("Shut down the Mac first.")) }
+        working = text
+        worked = 0
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            working = nil
+            UIApplication.shared.isIdleTimerDisabled = false
         }
+        return try await job()
+    }
+
+    /// Writes a whole copy of the Mac into a folder outside Henge, reads it back to compare, and only then removes the older
+    /// copies Henge made there, keeping the one before. Any of them can be brought in like an export.
+    func backUp(_ mac: VirtualMac, to folder: URL) async throws -> String {
+        guard !InstantResume.hasSave(for: mac) else {
+            throw message(L("This Mac is suspended. Resume it and shut it down first."))
+        }
+        return try await work(L("Backing up %@…", mac.name)) {
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            let used = mac.bytesUsed
+            let place = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeMaximumFileSizeKey])
+            if let most = place?.volumeMaximumFileSize, most > 0, Int64(most) < used {
+                throw message(L("This drive can't hold files this big. Format it as APFS or exFAT."))
+            }
+            if let free = place?.volumeAvailableCapacity, free > 0, Int64(free) < used + (256 << 20) {
+                throw message(L("The backup needs up to %@ free there, and there is %@.", ByteText.string(used), ByteText.string(Int64(free))))
+            }
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "yyyy-MM-dd HH.mm"
+            let safe = mac.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            let name = "Henge \(safe) \(format.string(from: Date()))"
+            let final = folder.appendingPathComponent(name, isDirectory: true)
+            // Left by a backup that was cut short.
+            for item in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where item.hasPrefix("Henge \(safe) ") && item.hasSuffix(".partial") {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(item, isDirectory: true))
+            }
+            try await pack(mac, into: final, verify: true) { self.worked = $0 }
+            let old = Backups.record(name, for: mac.id, in: folder)
+            for previous in old {
+                let gone = folder.appendingPathComponent(previous, isDirectory: true)
+                guard FileManager.default.fileExists(atPath: gone.appendingPathComponent("machine.json").path) else { continue }
+                try? FileManager.default.removeItem(at: gone)
+            }
+            HengeLog.log("machines", "backed up \(mac.name) as \(name); \(old.count) older removed")
+            return name
+        }
+    }
+
+    /// Gives the space of files deleted in macOS back to this device. Returns the bytes given back.
+    func compact(_ mac: VirtualMac) async throws -> Int64 {
+        guard !InstantResume.hasSave(for: mac) else {
+            throw message(L("This Mac is suspended. Resume it and shut it down first."))
+        }
+        return try await work(L("Giving back free space…")) {
+            let path = mac.disk.path
+            do {
+                let freed = try await Task.detached(priority: .userInitiated) {
+                    try MacDiskSpace.compact(path: path) { done in Task { @MainActor in Machines.shared.worked = done } }
+                }.value
+                HengeLog.log("machines", "compacted \(mac.name)'s disk: \(freed) bytes given back")
+                return freed
+            } catch let failure as DiskGrowth.Failure {
+                throw message(L(failure.description))
+            }
+        }
+    }
+
+    /// Writes the files of "Bring in a Mac" into `final`: under another name until all of them are whole.
+    private func pack(_ mac: VirtualMac, into final: URL, verify: Bool, progress: @escaping @MainActor (Double) -> Void) async throws {
+        let fm = FileManager.default
+        let partial = final.deletingLastPathComponent().appendingPathComponent(final.lastPathComponent + ".partial", isDirectory: true)
+        try? fm.removeItem(at: partial)
         try fm.createDirectory(at: partial, withIntermediateDirectories: true)
         do {
             try fm.copyItem(at: mac.rom, to: partial.appendingPathComponent("AVPBooter.vmapple2.bin"))
@@ -225,18 +362,42 @@ final class Machines: ObservableObject {
             let info: [String: Any] = ["name": mac.name, "ecid": mac.ecid, "seed": mac.seed, "ramMB": mac.ramMB]
             try JSONSerialization.data(withJSONObject: info).write(to: partial.appendingPathComponent("machine.json"))
             let source = mac.disk.path, target = partial.appendingPathComponent(Self.packedDisk).path
-            let ok = await Task.detached { () -> Bool in
-                hv_sparse_pack_progress(source, target, { done, total, _ in
-                    let fraction = Double(done) / Double(max(total, 1))
-                    Task { @MainActor in Machines.shared.exported = fraction }
-                }, nil) == 0
+            let box = ProgressBox(report: progress, parts: verify ? 2 : 1)
+            let ok = await Task.detached(priority: .userInitiated) { () -> Int32 in
+                let pointer = Unmanaged.passUnretained(box).toOpaque()
+                let show: @convention(c) (UInt64, UInt64, UnsafeMutableRawPointer?) -> Void = { done, total, box in
+                    Unmanaged<ProgressBox>.fromOpaque(box!).takeUnretainedValue().at(Double(done) / Double(max(total, 1)))
+                }
+                guard hv_sparse_pack_progress(source, target, show, pointer) == 0 else { return 1 }
+                guard verify else { return 0 }
+                box.part = 1
+                return hv_sparse_verify(source, target, show, pointer) == 0 ? 0 : 2
             }.value
-            guard ok else { throw message("The disk could not be written (not enough space?).") }
+            withExtendedLifetime(box) {}
+            guard ok != 1 else { throw message(L("The disk could not be written (not enough space?).")) }
+            guard ok == 0 else { throw message(L("The copy doesn't match the Mac's disk, so it was not kept. Check the drive and try again.")) }
+            try? fm.removeItem(at: final)
             try fm.moveItem(at: partial, to: final)
         } catch {
             try? fm.removeItem(at: partial)
             throw error
         }
+    }
+
+    private func writeExport(_ mac: VirtualMac) async throws -> URL {
+        let fm = FileManager.default
+        let exports = Self.inbox.appendingPathComponent("Exports", isDirectory: true)
+        let safeName = mac.name.replacingOccurrences(of: "/", with: "-")
+        let final = exports.appendingPathComponent(safeName, isDirectory: true)
+        try? fm.removeItem(at: final)
+        let used = (try? mac.disk.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0
+        let free = (try? Self.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        let needed = Int64(used) + (256 << 20)
+        if free > 0 && free < needed {
+            throw message("Exporting \(mac.name) needs about \(ByteText.string(UInt64(needed))) free; this \(Device.name) has \(ByteText.string(UInt64(free))). Deleting a downloaded macOS installer (Install macOS, swipe it) frees about 16 GB.")
+        }
+        try fm.createDirectory(at: exports, withIntermediateDirectories: true)
+        try await pack(mac, into: final, verify: false) { self.exported = $0 }
         HengeLog.log("machines", "exported \(mac.name) to \(final.path)")
         return final
     }

@@ -84,6 +84,9 @@ int henge_share_image_delivered(void);
 void *henge_share_take_image(size_t *len); /* malloc'd, or NULL */
 long henge_share_image_seen(void);
 long henge_share_agent_seen(void);
+void henge_share_ask(const char *what);
+char *henge_share_take_report(void);
+long henge_share_ask_seen(void);
 
 /* The size macOS is told its screen is. Before henge_vm_boot. */
 void henge_vm_set_display(uint32_t width, uint32_t height);

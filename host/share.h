@@ -20,6 +20,11 @@ void hv_share_set_image(const void *png, size_t len);
 int hv_share_image_delivered(void);
 void *hv_share_take_image(size_t *len);
 long hv_share_image_seen(void);
+/* Asks the helper for something ("shutdown", "xcode scan"...), and takes the next of its answers: a malloc'd JSON text, or
+   NULL. hv_share_ask_seen is -1 with a helper too old for this. */
+void hv_share_ask(const char *what);
+char *hv_share_take_report(void);
+long hv_share_ask_seen(void);
 /* Seconds since the helper in macOS was last heard from, or -1 if it never has been. */
 long hv_share_agent_seen(void);
 

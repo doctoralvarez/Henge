@@ -34,6 +34,7 @@ final class MacMonitor: ObservableObject {
         ended = false
         lastUpdate = .distantPast
         applyBuildMode()
+        MacHelper.shared.begin(mac)
         if Self.notices {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
@@ -52,6 +53,8 @@ final class MacMonitor: ObservableObject {
             warned.remove("heat")
         }
         let memory = henge_available_memory()
+        BackgroundRest.shared.tick(away: away, memory: Int(memory))
+        MacHelper.shared.tick(away: away)
         if memory > 0, memory < 300 << 20 {
             warn("memory", L("Henge is short of memory"), L("iOS may close it, which turns the Mac off at once. Save your work."))
         }
@@ -71,6 +74,8 @@ final class MacMonitor: ObservableObject {
     func stopped(unexpected: Bool) {
         guard !ended else { return }
         ended = true
+        BackgroundRest.shared.end()
+        MacHelper.shared.end()
         henge_vm_set_frame_cap(0)
         if UIApplication.shared.applicationState != .active {
             notify("stopped", unexpected ? L("The Mac stopped unexpectedly") : L("The Mac shut down"), mac?.name ?? "")
@@ -87,6 +92,7 @@ final class MacMonitor: ObservableObject {
         UserDefaults.standard.set(on, forKey: Self.buildKey)
         objectWillChange.send()
         applyBuildMode()
+        MacHelper.shared.buildModeChanged()
         PasteToMac.shared.show(on ? L("Build mode on: the screen draws less, to leave the device cooler.") : L("Build mode off."))
         Task { await push() }
     }
@@ -102,13 +108,18 @@ final class MacMonitor: ObservableObject {
         if UIApplication.shared.applicationState == .active { PasteToMac.shared.show(title + ". " + body) } else { notify(id, title, body) }
     }
 
-    private func notify(_ id: String, _ title: String, _ body: String) {
+    func notify(_ id: String, _ title: String, _ body: String) {
         guard Self.notices else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "henge." + id, content: content, trigger: nil))
+    }
+
+    /// In front, a few words over the Mac; otherwise a notification.
+    func say(_ id: String, _ title: String, _ body: String) {
+        if UIApplication.shared.applicationState == .active { PasteToMac.shared.show(title) } else { notify(id, title, body) }
     }
 
     // MARK: Live Activity

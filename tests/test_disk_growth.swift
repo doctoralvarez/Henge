@@ -8,6 +8,30 @@ struct DiskGrowthTests {
             do { print(try DiskGrowth.grow(path: CommandLine.arguments[1], to: gib << 30)) } catch { print("failed: \(error)"); exit(1) }
             return
         }
+        // `test_disk_growth scribble|compact <image>`: writes over everything taken to be free, or gives it back.
+        if CommandLine.arguments.count == 3 {
+            let path = CommandLine.arguments[2]
+            if CommandLine.arguments[1] == "compact" {
+                do { print("given back \(try MacDiskSpace.compact(path: path))") } catch { print("failed: \(error)"); exit(1) }
+                return
+            }
+            precondition(CommandLine.arguments[1] == "scribble")
+            guard let ranges = MacDiskSpace.freeRanges(path: path) else { print("not understood"); exit(1) }
+            let fd = open(path, O_RDWR), junk = [UInt8](repeating: 0xA5, count: 1 << 20)
+            var total: Int64 = 0
+            for r in ranges {
+                var at = r.lowerBound
+                while at < r.upperBound {
+                    let n = Int(min(Int64(junk.count), r.upperBound - at))
+                    precondition(pwrite(fd, junk, n, off_t(at)) == n)
+                    at += Int64(n)
+                }
+                total += r.upperBound - r.lowerBound
+            }
+            close(fd)
+            print("wrote over \(total) in \(ranges.count) pieces")
+            return
+        }
         // `test_disk_growth <image>` prints the free space of its largest APFS container, in bytes.
         if CommandLine.arguments.count == 2 {
             guard let free = MacDiskSpace.freeBytes(path: CommandLine.arguments[1]) else { print("unknown"); exit(1) }

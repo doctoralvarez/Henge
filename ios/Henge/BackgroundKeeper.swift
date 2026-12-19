@@ -90,7 +90,16 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
         watching?.cancel()
         watching = nil
         HengeLog.log("background", "back after \(Int(Date().timeIntervalSince(leftAt))) s")
-        InstantResume.queue.async { Self.setAway(false) }
+        play()
+        InstantResume.queue.async { Self.setAway(false) } // runs it on too, if it was resting
+    }
+
+    /// The Mac was saved and paused in the background: nothing keeps Henge awake any more.
+    func rest() {
+        guard away else { return }
+        watching?.cancel()
+        watching = nil
+        player?.pause()
     }
 
     nonisolated private static func setAway(_ away: Bool) {

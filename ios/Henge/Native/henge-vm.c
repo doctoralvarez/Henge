@@ -440,6 +440,9 @@ int henge_share_image_delivered(void) { return hv_share_image_delivered(); }
 void *henge_share_take_image(size_t *len) { return hv_share_take_image(len); }
 long henge_share_image_seen(void) { return hv_share_image_seen(); }
 char *henge_share_take_clipboard(void) { return hv_share_take_clipboard(); }
+void henge_share_ask(const char *what) { hv_share_ask(what); }
+char *henge_share_take_report(void) { return hv_share_take_report(); }
+long henge_share_ask_seen(void) { return hv_share_ask_seen(); }
 long henge_share_agent_seen(void) { return hv_share_agent_seen(); }
 
 void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
