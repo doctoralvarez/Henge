@@ -152,11 +152,18 @@ jobs:
         working-directory: Henge
         run: grep -nE -B12 -A6 "error:" ios/build/DerivedData.buildlog | cut -c1-600 | tail -150 || true
 
+      # As the IPA itself, not inside a zip: Safari on the iPad gets stuck with the zip.
+      - name: Name the IPA
+        working-directory: Henge
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa"
+          cp "$HOME/Desktop/Henge.ipa" "$RUNNER_TEMP/ipa/Henge_$(plutil -extract CFBundleShortVersionString raw ios/Henge/Info.plist).ipa"
+
       - name: Upload Henge.ipa
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: Henge-ipa-${{ github.sha }}
-          path: ~/Desktop/Henge.ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          archive: false
           if-no-files-found: error
 
       - name: Package Henge.tipa

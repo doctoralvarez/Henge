@@ -1,0 +1,30 @@
+name: IPA without the zip
+# Uploads again, as a plain .ipa, the artifact whose number is in .github/plain-ipa.
+on:
+  push:
+    branches: [disco-ampliable]
+    paths: [.github/plain-ipa]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ipa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(cat .github/plain-ipa)/zip" > a.zip
+          mkdir ipa x && unzip -q a.zip -d ipa && unzip -q ipa/Henge.ipa -d x
+          cd x/Payload/Henge.app
+          V=$(python3 -c "import plistlib;p=plistlib.load(open('Info.plist','rb'));print(p['CFBundleShortVersionString']);import sys;print(p['CFBundleVersion'],p['HengeBuildCommit'],file=sys.stderr)")
+          ls -l . PlugIns; find . -path '*appintents*' | head; ls es.lproj
+          gunzip -c henge-agent.gz > /tmp/agent; file /tmp/agent; strings -n 6 /tmp/agent | grep -E "NSAppleEvents|com.henge.agent$|xcode scan|/.henge/ask|completed with" | sort -u
+          [ "$(stat -c %s AppIcon60x60@2x.png)" -gt 4096 ]
+          cd - >/dev/null; mv ipa/Henge.ipa "ipa/Henge_$V.ipa"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ipa/*.ipa
+          archive: false
+          if-no-files-found: error
