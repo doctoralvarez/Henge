@@ -676,6 +676,11 @@ int hv_mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
     }
     if (hv_knob[HV_K_PREDSTAT]) pred_stat(cpu, &op, va, pc, el);
 
+    /* Acquire, release and the atomics: other CPUs must see this access in its place among the others, and the copies
+       below are plain ones. A full barrier on both sides is more than each needs, and little next to the rest of this. */
+    int ordered = op.kind == HV_MEM_ORDERED || op.kind == HV_MEM_EXCL || op.kind == HV_MEM_CAS || op.kind == HV_MEM_CASP ||
+                  op.kind == HV_MEM_ATOMIC;
+    if (ordered) __atomic_thread_fence(__ATOMIC_SEQ_CST);
     int rc = 0;
     switch (op.kind) {
     case HV_MEM_EXCL:
@@ -711,6 +716,7 @@ int hv_mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
         }
         rc = hv_vmem_xfer(cpu, va, buf, op.bytes, 0, el, pc);
         if (rc) break;
+        if (ordered) __atomic_thread_fence(__ATOMIC_SEQ_CST); /* this way out returns before the one below */
         if (op.vec) {
             memset(vreg(cpu, op.rt), 0, 16);
             memcpy(vreg(cpu, op.rt), buf, esize);
@@ -731,6 +737,7 @@ int hv_mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
         break;
     }
     }
+    if (ordered) __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (rc) return 1;
     if (op.mode == HV_ADDR_PRE) {
         set_base(cpu, op.rn, va);

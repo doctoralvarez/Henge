@@ -516,12 +516,14 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
                 /* Done from here entirely if it can be; else c does it, and we wait.
                    A drop that raced a page walk or cache fill of c's (they are
                    short) is tried again a few times first. */
+                int wait = 0; /* dropped, with an access of c's maybe under way */
                 int done = npages > 0, why = !npages ? (by_range ? 1 : 2) : 0;
                 if (done && npages > 1 && hv_knob[HV_K_RANGEDROP] > 0) {
                     int r = 0;
                     for (int t = 0; t < 4 && (r = hv_tlbi_drop_remote_range(c, va, npages, asid)) == 0; t++)
                         for (int s = 0; s < 64; s++) __asm__ volatile("yield");
-                    done = r == 1;
+                    wait |= r == 2;
+                    done = r > 0;
                     if (r < 0) why = 3;
                 }
                 else for (uint64_t p = 0; done && p < npages; p++) {
@@ -529,10 +531,17 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
                     int r = 0;
                     for (int t = 0; t < 4 && (r = hv_tlbi_drop_remote_va(c, pva, asid)) == 0; t++)
                         for (int s = 0; s < 64; s++) __asm__ volatile("yield");
-                    done = r == 1;
+                    wait |= r == 2;
+                    done = r > 0;
                     if (r < 0) why = 3;
                 }
-                if (done) continue;
+                if (done) {
+                    if (wait) {
+                        if (m->stats_interval) m->stats.tlbi_waits++;
+                        seq[i] = hv_cpu_post(c, 0);
+                    }
+                    continue;
+                }
                 if (m->stats_interval) m->stats.posted_kind[why]++;
                 seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
             }

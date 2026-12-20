@@ -68,7 +68,8 @@ void *hv_ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags);
 /* Another CPU's TLBI of one page: drop target's entries for it from here. 1 if
    that is enough (no page walk of target's raced it), 0 if target must do it
    itself and be waited for. Its branch cache is still target's own business. */
-/* asid -1: all. 1: done; 0: raced the target's own page walk or cache fill
+/* asid -1: all. 1: done; 2: done, but target may be in the middle of an access through what was dropped: the TLBI is
+   over once it has come back to its dispatcher (hv_cpu_post with no work, and hv_cpu_sync); 0: raced the target's own page walk or cache fill
    (try again); -1: the target has to do it itself. */
 int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid);       /* just the cached branch targets in the page */
 /* The same for npages pages from va in one go (big range TLBIs; HV_RANGE_DROP sets how big). */

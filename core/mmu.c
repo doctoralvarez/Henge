@@ -729,6 +729,32 @@ static int walks_elsewhere(HvCpu *target, uint32_t s1, uint32_t s2, uint64_t va,
     return 1;
 }
 
+/* Drops target's entry if it maps the page at va (by the low 56 bits: the tag byte may be any). Returns 1 if it did.
+   One for another page stays: it is not what this TLBI is for, and the TLBI of that page must still find it, to know
+   that target may be using it. A fill of va's own page meanwhile is seen by walk_seq. */
+static int drop_entry(HvTlbEntry *e, uint64_t va) {
+    uint64_t r = __atomic_load_n(&e->read_tag, __ATOMIC_RELAXED), w = __atomic_load_n(&e->write_tag, __ATOMIC_RELAXED);
+    int hit = (r != HV_TLB_INVALID && (((r + HV_TLB_ADJ) ^ va) & WALK_PAGE_BITS) == 0) ||
+              (w != HV_TLB_INVALID && (((w + HV_TLB_ADJ) ^ va) & WALK_PAGE_BITS) == 0);
+    if (hit || !hv_knob[HV_K_TLBIWAIT]) {
+        __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+        __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+    }
+    return hit;
+}
+
+/* Whether a TLBI that dropped target's entry for va (hit) must still wait for target. Translated code checks the tag and
+   then, some instructions later, makes the access; so does hv_vmem_xfer. If iOS takes the host thread off its core in
+   between, the access happens milliseconds later, through a mapping macOS was told is gone: the page may be someone
+   else's by then, and a store lands in it. A TLBI is over (the DSB after it) only when such accesses are, so target has
+   to pass through its dispatcher first. Only for user addresses, in the address space target is running: the kernel
+   takes a user page away at any time (paging it out, copy on write), but its own only when no CPU uses it any more. */
+static int may_be_accessing(HvCpu *target, uint64_t va, int asid, int hit) {
+    if (!hit || ((va >> 55) & 1) || !hv_knob[HV_K_TLBIWAIT]) return 0;
+    int running = current_asid(target);
+    return asid < 0 || running < 0 || running == asid;
+}
+
 int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
     HvPerCpu *p = target->pc_state;
     uint32_t s1 = __atomic_load_n(&p->walk_seq, __ATOMIC_SEQ_CST);
@@ -738,13 +764,12 @@ int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
     if (c1 & 1) { if (target->m->stats_interval) target->m->stats.race_kind[1]++; return 0; } /* caching a block it may have looked up through the old mapping */
     if (!((va >> 55) & 1)) stash_drop_va(p, va, asid);
     uint32_t idx = (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1);
-    int fetched = 0; /* the target may be running code from the page: it must leave and look again */
+    int hit = 0, fetched = 0; /* the target may be running code from the page: it must leave and look again */
     for (int t = 0; t < 3; t++) { /* the slot whatever its tag byte, as hv_tlb_flush_va_asid does */
         HvTlbEntry *e = hv_tlb_ent(target, idx, t);
         uint64_t x = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED);
         if (x != HV_TLB_INVALID && ((hv_exec_key(x, e->addend) ^ va) & 0x00ffffffffffc000ull) == 0) fetched = 1;
-        __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
-        __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+        hit |= drop_entry(e, va);
         __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
     }
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -760,6 +785,8 @@ int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
     } else if (fetched) {
         hv_cpu_kick(target);
     }
+    /* Raced, but this try may be what dropped the entry: the next would not find it, so target does the rest. */
+    if (may_be_accessing(target, va, asid, hit)) return ok ? 2 : -1;
     return ok;
 }
 
@@ -775,8 +802,8 @@ int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int a
     uint32_t c1 = __atomic_load_n(&p->ijc_seq, __ATOMIC_SEQ_CST);
     if (c1 & 1) { if (target->m->stats_interval) target->m->stats.race_kind[1]++; return 0; }
     if (!((va >> 55) & 1)) stash_drop_range(p, va, npages, asid);
-    int fetched = 0;
-    for (uint64_t i = 0; i < npages && i < HV_TLB_SIZE; i++) { /* past HV_TLB_SIZE pages the slots come round again */
+    int hit = 0, fetched = 0;
+    for (uint64_t i = 0; i < npages; i++) {
         uint32_t idx = (uint32_t)((va >> HV_TLB_PAGE_BITS) + i) & (HV_TLB_SIZE - 1);
         for (int t = 0; t < 3; t++) {
             HvTlbEntry *e = hv_tlb_ent(target, idx, t);
@@ -786,8 +813,7 @@ int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int a
                 uint64_t off = ((hv_exec_key(x, e->addend) & 0x00ffffffffffc000ull) - (va & 0x00ffffffffffc000ull)) & 0x00ffffffffffffffull;
                 if (off < (npages << HV_TLB_PAGE_BITS)) fetched = 1;
             }
-            __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
-            __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+            hit |= drop_entry(e, va + (i << HV_TLB_PAGE_BITS));
             __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
         }
     }
@@ -802,6 +828,8 @@ int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int a
     } else if (fetched) {
         hv_cpu_kick(target);
     }
+    /* Raced, but this try may be what dropped the entry: the next would not find it, so target does the rest. */
+    if (may_be_accessing(target, va, asid, hit)) return ok ? 2 : -1;
     return ok;
 }
 

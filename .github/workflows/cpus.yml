@@ -1,0 +1,26 @@
+name: Prueba de varias CPUs
+on:
+  push:
+    branches: [prueba-cpus]
+jobs:
+  cpus:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Motor nuevo
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          make build/test_mp && ./build/test_mp 15
+      - name: Motor de 0.6.4 con la misma prueba
+        if: always()
+        run: |
+          git worktree add ../viejo 34291a7
+          cp tests/test_mp.c tests/mp_programs.S ../viejo/tests/; cp Makefile ../viejo/
+          cd ../viejo && make build/test_mp && ./build/test_mp 15 || echo "FALLA, como se esperaba"
+      - name: Pruebas del motor
+        if: always()
+        run: |
+          ulimit -s 65520
+          for t in classify jit_region operands jit mem mmu exc shutdown legacy_vmm; do make build/test_$t && ./build/test_$t | tail -25 || echo "::error::test_$t"; done
