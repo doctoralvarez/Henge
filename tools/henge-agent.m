@@ -355,6 +355,16 @@ static void reportStatus(void) {
 
 // ---- Terminal, for the commands saved in Henge ----
 
+// Earlier set up commands had launchd run this as background work, which a Mac that is just starting leaves for last:
+// Henge then took it for missing. From the next log in on, it runs like an app in use.
+static void startSoonerNextTime(void) {
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/com.henge.agent.plist"];
+    NSMutableDictionary *plist = [NSMutableDictionary dictionaryWithContentsOfFile:path];
+    if (!plist || ![plist[@"ProcessType"] isEqual:@"Background"]) return;
+    plist[@"ProcessType"] = @"Interactive";
+    [[NSPropertyListSerialization dataWithPropertyList:plist format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL] writeToFile:path atomically:YES];
+}
+
 static BOOL terminalIsInFront(void) {
     __block BOOL front = NO;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -476,6 +486,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--check")) return 0; // updateItself asks a new one whether it runs at all
     @autoreleasepool {
         lastChange = NSPasteboard.generalPasteboard.changeCount;
+        startSoonerNextTime();
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followImages(); });
         worker = dispatch_queue_create("com.henge.agent.worker", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));

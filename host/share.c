@@ -692,7 +692,7 @@ static const char install_script[] =
     "<key>ProgramArguments</key><array><string>$D/henge-agent</string></array>\n"
     "<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n"
     "<key>LimitLoadToSessionType</key><string>Aqua</string>\n"
-    "<key>ProcessType</key><string>Background</string>\n"
+    "<key>ProcessType</key><string>Interactive</string>\n"
     "</dict></plist>\n"
     "EOF\n"
     "launchctl bootstrap \"gui/$(id -u)\" \"$P\"\n"

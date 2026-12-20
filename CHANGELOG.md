@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.2 (114)
+
+- Right after a Mac starts, My commands and Mac tools wait for the helper inside it instead of asking for the set up
+  command again, and the helper starts sooner.
+
 ## 0.6.1 (113)
 
 - The helper inside the Mac keeps itself up to date from now on: the set up command is needed this once, and no more.

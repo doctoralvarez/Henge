@@ -58,6 +58,16 @@ final class MacHelper: ObservableObject {
     private var toldDenied = false
     private var toldGraphics: Set<String> = []
     private var wasAway = false
+    private var beganAt = Date()
+    private static func knownKey(_ mac: UUID) -> String { "henge.helper.known.\(mac)" }
+
+    /// The helper has been set up on this Mac, but nothing has been heard of it since the Mac was started: it comes up some
+    /// time after the desktop does. Not for ever, in case it was removed.
+    @Published private(set) var starting = false
+    private var isStarting: Bool {
+        guard let mac, henge_share_agent_seen() < 0, henge_share_ask_seen() < 0, Date().timeIntervalSince(beganAt) < 600 else { return false }
+        return UserDefaults.standard.bool(forKey: Self.knownKey(mac.id)) || UserDefaults.standard.bool(forKey: PasteToMac.helperKnownKey)
+    }
     private var terminalReady: Bool?
     private var cleanAskedAt = Date.distantPast
 
@@ -66,6 +76,7 @@ final class MacHelper: ObservableObject {
 
     func begin(_ mac: VirtualMac) {
         self.mac = mac
+        beganAt = Date()
         runners = []
         cpu = nil
         spotlight = nil
@@ -95,6 +106,10 @@ final class MacHelper: ObservableObject {
 
     /// Brings the Mac's Terminal to the front, in a new window if asked. True once what is typed goes there.
     func terminal(new: Bool) async -> Bool {
+        if isStarting {
+            PasteToMac.shared.show(L("The Mac is still starting. Terminal will open as soon as it is ready."))
+            while isStarting, henge_vm_state() == 1, !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
         guard henge_share_ask_seen() >= 0, henge_share_ask_seen() < 40 else { return false }
         terminalReady = nil
         ask(new ? "terminal new" : "terminal front")
@@ -126,7 +141,11 @@ final class MacHelper: ObservableObject {
     /// Once a second while the Mac runs.
     func tick(away: Bool) {
         let seen = henge_share_ask_seen(), now = seen >= 0 && seen < 40
-        if reachable != now { reachable = now }
+        if reachable != now {
+            reachable = now
+            if now, let mac { UserDefaults.standard.set(true, forKey: Self.knownKey(mac.id)) }
+        }
+        if starting != isStarting { starting = isStarting }
         listen(away: away)
         if cleaning, Date().timeIntervalSince(cleanAskedAt) > 1800 { cleaning = false } // the helper went away in the middle
         if away, !wasAway { warnAboutGraphics() }
@@ -256,6 +275,12 @@ struct MacToolsView: View {
                     runnersSection
                     xcodeSection
                     spotlightSection
+                } else if helper.starting {
+                    Section {
+                        HStack { ProgressView(); Text("The Mac is still starting…") }
+                    } footer: {
+                        Text("These show up by themselves, some time after the desktop does. There is nothing to set up again.")
+                    }
                 } else {
                     Section {
                         Button("Type the Set Up Command") { typeOnMac(Sharing.setUpCommand) }

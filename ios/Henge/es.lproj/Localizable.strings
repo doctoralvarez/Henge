@@ -437,3 +437,6 @@
 "This needs the newest helper on the Mac: tap Mac tools, Type the Set Up Command, once." = "Esto necesita el ayudante más nuevo en el Mac: toca Herramientas del Mac, Escribir el comando de configuración, una sola vez.";
 "New Terminal window" = "Ventana nueva de Terminal";
 "Edit commands" = "Editar comandos";
+"The Mac is still starting. Terminal will open as soon as it is ready." = "El Mac todavía está arrancando. Terminal se abrirá en cuanto esté listo.";
+"The Mac is still starting…" = "El Mac todavía está arrancando…";
+"These show up by themselves, some time after the desktop does. There is nothing to set up again." = "Aparecen solas, un poco después que el escritorio. No hay que volver a configurar nada.";

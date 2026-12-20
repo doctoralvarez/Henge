@@ -63,7 +63,7 @@ final class PasteToMac: ObservableObject {
     @Published private(set) var note: String?
     private var noteCount = 0
     /// Set once a Mac here has had the helper, so a Mac that is still starting it is waited for.
-    private static let helperKnownKey = "henge.sharing.helperKnown"
+    static let helperKnownKey = "henge.sharing.helperKnown"
 
     func paste() {
         guard !busy else { return }
