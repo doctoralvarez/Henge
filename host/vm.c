@@ -294,6 +294,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
     if (c->mlb && hv_platform_mlb_valid(c->mlb) && strncmp(c->mlb, id.serial, 5) == 0)
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
+    if (c->as_installed) id.model_number[0] = 0; /* empty: the device tree's own stays */
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
                        .serial = id.serial, .model = id.model, .mlb = id.mlb, .soc_name = id.soc_name};
     memcpy(cfg.mac_en0, mac, 6);
@@ -305,6 +306,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         memcpy(cfg.mac_bt0, mac, 6);
         cfg.mac_bt0[5] = (uint8_t)(mac[5] + 3);
     }
+    if (c->as_installed) cfg.model = cfg.soc_name = NULL; /* the firmware's defaults (devices/cfg.c) */
     if (c->installer) cfg.run_installer1 = cfg.run_installer2 = 1;
     if (getenv("HV_RUN_INSTALLER")) { /* experiment: "a,b" for the two installer words */
         unsigned a = 0, b2 = 0;
@@ -317,11 +319,14 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     hv_vmapple_reset_cpu(&board);
     int account_compat = c->account_compat && !c->installer;
     if (getenv("HV_ACCOUNT_COMPAT")) account_compat = !c->installer; /* bring-up and tests */
+    if (c->as_installed) account_compat = 0;
     if (account_compat) hv_legacy_vmm_configure(&m);
     hv_dt_fixup_set_identity(c->installer ? NULL : &id);
     dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
-                                                     c->product_name && *c->product_name ? c->product_name : id.product_name,
-                                                     c->model_id && *c->model_id ? c->model_id : id.model);
+                                                     c->as_installed ? NULL
+                                                         : c->product_name && *c->product_name ? c->product_name : id.product_name,
+                                                     c->as_installed ? NULL
+                                                         : c->model_id && *c->model_id ? c->model_id : id.model);
     if (dt_fixup_on) hv_dt_fixup_run();
     if (board.net && !c->no_net) {
         if (hv_net_attach(&m, board.net) != 0) fprintf(stderr, "hengevm: user-mode network unavailable\n");

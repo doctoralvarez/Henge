@@ -250,8 +250,12 @@ struct MacSettingsView: View {
                 .padding(17)
                 .deskCard()
 
+                DeskHeading("macOS Update")
+                MacUpdateCard(mac: $mac)
+
                 DeskHeading("Snapshots")
                 MacSnapshotsCard(mac: $mac)
+                    .id(mac.updatingOS) // getting ready to update takes one: read them again
 
                 DeskHeading("Backup")
                 backup

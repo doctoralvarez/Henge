@@ -147,6 +147,10 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     /// Experimental — it may bring the device's icon, and may confuse macOS.
     var reportHostModelID: Bool?
 
+    /// Ready to update macOS: it starts with the model it was installed with, which Apple signs updates for, until it is
+    /// shut down. Restarts keep it, since an update restarts several times.
+    var updatingOS: Bool?
+
     var hardwareProductName: String?
     var hardwareModelID: String?
     var hardwareBoardID: String?

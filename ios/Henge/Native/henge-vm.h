@@ -99,6 +99,9 @@ void henge_vm_set_identity(const char *soc_name, const char *product_name, const
    reporting itself as a virtual machine, which Apple's account services refuse. 1 is
    only reached after the person accepts AccountCompatibility's warning. */
 void henge_vm_set_account_compat(int on);
+/* 1: the next boot leaves the model, product name, board and chip as they were when macOS was installed, which
+   updating macOS needs (host/vm.h, as_installed). It wins over the identity calls below and above. */
+void henge_vm_set_as_installed(int on);
 /* The whole identity, for the next boot (VirtualMac.swift): chip, product name, model
    identifier, board id, serial, en0 MAC ("aa:bb:cc:dd:ee:ff") and board serial. NULL or empty
    leaves that part to the engine, which derives it from the ECID. */

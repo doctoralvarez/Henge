@@ -49,6 +49,13 @@ void henge_vm_set_account_compat(int on) {
     if (account_compat) fprintf(stderr, "henge: Apple Account compatibility is on for the next boot\n");
 }
 
+static int as_installed;
+
+void henge_vm_set_as_installed(int on) {
+    as_installed = on ? 1 : 0;
+    if (as_installed) fprintf(stderr, "henge: updating macOS: the next boot keeps the model macOS was installed with\n");
+}
+
 void henge_vm_set_identity(const char *soc_name, const char *product_name, const char *model_id) {
     snprintf(identity_soc, sizeof identity_soc, "%s", soc_name ? soc_name : "");
     snprintf(identity_name, sizeof identity_name, "%s", product_name ? product_name : "");
@@ -239,7 +246,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
         return failed_start();
     }
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .seed = seed, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
-                    .account_compat = account_compat,
+                    .account_compat = account_compat, .as_installed = as_installed,
                     .soc_name = identity_soc[0] ? identity_soc : NULL,
                     .product_name = identity_name[0] ? identity_name : NULL,
                     .model_id = identity_model[0] ? identity_model : NULL,

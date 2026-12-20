@@ -33,6 +33,11 @@ typedef struct HvVmConfig {
        warning that goes with it: it defeats a platform integrity signal and it is
        plausibly a terms violation. Never on for an installer boot. */
     int account_compat;
+    /* Updating macOS: the model, product name, board and chip stay the firmware's own (VirtualMac2,1, VMA2MACOSAP),
+       as they were when macOS was installed. softwareupdated asks Apple to sign an update for the model it reads, and
+       the signature must be for this virtual machine's board. Serials, UUID and MAC keep their values, and
+       account_compat is ignored. */
+    int as_installed;
     /* JIT memory the host already has (iOS: granted by a debugger), or NULL to map it here. */
     void *jit_rx, *jit_rw;
     size_t jit_bytes;         /* 0: 768 MB */

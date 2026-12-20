@@ -369,6 +369,15 @@ final class Machines: ObservableObject {
         }
     }
 
+    /// Takes a snapshot, then sets the Mac to start as the model it was installed with (VirtualMac.updatingOS).
+    func getReadyToUpdate(_ mac: VirtualMac) async throws -> VirtualMac {
+        try await takeSnapshot(of: mac, name: L("Before updating macOS"))
+        var changed = all.first { $0.id == mac.id } ?? mac
+        changed.updatingOS = true
+        update(changed)
+        return changed
+    }
+
     /// Returns the Mac as it is then: its disk may have had another size.
     func goBack(_ mac: VirtualMac, to snapshot: MacSnapshot) async throws -> VirtualMac {
         try settled(mac)
@@ -382,6 +391,7 @@ final class Machines: ObservableObject {
             }.value
             var changed = all.first { $0.id == mac.id } ?? mac
             changed.diskBytes = snapshot.diskBytes
+            changed.updatingOS = nil
             update(changed)
             HengeLog.log("machines", "\(mac.name) went back to its snapshot of \(snapshot.date)")
             return changed

@@ -738,6 +738,9 @@ struct SessionView: View {
             henge_vm_set_display_mm(0, 0)
         }
         HengeLog.log("session", "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina)")
+        // Read again, not from `mac`: it may have been turned off when this session's Mac last shut down.
+        let updatingOS = Machines.shared.all.first { $0.id == mac.id }?.updatingOS
+        henge_vm_set_as_installed(updatingOS == true ? 1 : 0)
         henge_vm_set_account_compat(AccountCompatibility.engineFlag)
         if mac.reportHostIdentity != true {
             henge_vm_set_hardware_identity(mac.resolvedChipName, mac.resolvedProductName, mac.resolvedModelID,
@@ -783,8 +786,13 @@ struct SessionView: View {
         started = Date()
         var used = mac
         used.lastUsed = started
+        used.updatingOS = updatingOS
         Machines.shared.update(used)
         MacMonitor.shared.begin(used, started: started)
+        if updatingOS == true {
+            HengeLog.log("session", "started to update macOS, as the model it was installed with")
+            paster.show(L("Ready to update macOS: System Settings, General, Software Update. Keep Henge open."))
+        }
         var lastBlocks = henge_vm_blocks()
         var lastTime = Date()
         var lastGPUFrames = henge_vm_gpu_frames()
@@ -824,6 +832,12 @@ struct SessionView: View {
                 HardwareMouse.shared.stop()
                 UIApplication.shared.isIdleTimerDisabled = false
                 let outcome = henge_vm_exit_outcome()
+                if outcome == Int32(HENGE_VM_OUTCOME_SHUTDOWN.rawValue),
+                   var now = Machines.shared.all.first(where: { $0.id == mac.id }), now.updatingOS == true {
+                    now.updatingOS = nil
+                    Machines.shared.update(now)
+                    HengeLog.log("session", "shut down: no longer set to update macOS")
+                }
                 MacMonitor.shared.stopped(unexpected: ![HENGE_VM_OUTCOME_SHUTDOWN, HENGE_VM_OUTCOME_RESTART, HENGE_VM_OUTCOME_HOST_STOP].contains { Int32($0.rawValue) == outcome })
                 HengeLog.log("session", "showing stopped Mac: \(String(cString: henge_vm_exit_reason()))")
                 if henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_RESTART.rawValue) && henge_vm_can_start() != 0 {

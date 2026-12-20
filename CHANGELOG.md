@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.3 (115)
+
+- Get Ready to Update macOS, in a Mac's settings: takes a snapshot and starts the Mac as the virtual model it was installed
+  as until it is shut down. Reporting another model is the likely cause of "Failed to personalize the software update".
+
 ## 0.6.2 (114)
 
 - Right after a Mac starts, My commands and Mac tools wait for the helper inside it instead of asking for the set up

@@ -502,6 +502,22 @@ static void test_identity_fdt(void) {
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0); /* held */
 }
 
+/* Updating macOS (vm.h, as_installed): no names and no model number, so the tree keeps the model Apple signs for. */
+static void test_as_installed(void) {
+    static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x777, mac, NULL);
+    id.model_number[0] = 0;
+    b_vmapple_identity("Apple Virtual Machine 1");
+    hv_dt_fixup_set_identity(&id);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_tree(0, get32(blob + 4)) == 1);
+    CHECK(memmem(blob, get32(blob + 4), "VirtualMac2,1", 14));
+    CHECK(memmem(blob, get32(blob + 4), "Apple Virtual Machine 1", 24));
+    CHECK(memmem(blob, get32(blob + 4), "Z0000000000", 12));
+    CHECK(memmem(blob, get32(blob + 4), id.serial, strlen(id.serial)));
+}
+
 /* A guest restart tears the machine down while the scan thread may still be reading RAM: stop() has to
    wait for it. The free below is what the restart SIGSEGV was made of, and a second machine has to be
    able to start on a fresh buffer afterwards. */
@@ -707,6 +723,7 @@ int main(void) {
     test_identity_by_serial_anchor();
     test_identity_binary_slot();
     test_identity_fdt();
+    test_as_installed();
     test_fdt_chosen_over_profile();
     test_both();
     test_name_only();
