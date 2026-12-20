@@ -43,7 +43,11 @@ int main(void) {
     char dir[] = "/tmp/hshXXXXXX", body[1024], since[32];
     assert(mkdtemp(dir));
     snprintf(sock_path, sizeof sock_path, "%s/s", dir);
-    assert(hv_share_start(dir, sock_path, NULL) == 0);
+    char agent[200];
+    snprintf(agent, sizeof agent, "%s/agent.gz", dir);
+    FILE *f = fopen(agent, "w");
+    assert(f && fputs("abc", f) >= 0 && fclose(f) == 0);
+    assert(hv_share_start(dir, sock_path, agent) == 0);
     unsigned long seq = 0;
     alarm(20); /* a request that should be answered at once but waits 25 s fails here */
 
@@ -141,6 +145,17 @@ int main(void) {
     assert(report && !strcmp(report, "{\"n\":1}"));
     free(report);
     assert(hv_share_take_report() == NULL);
+    /* Which helper is offered, for one inside the Mac to see that it is an older one. */
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(connect(fd, (struct sockaddr *)&a, sizeof a) == 0);
+    n = snprintf(req, sizeof req, "GET /.henge/agent-id HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\n\r\n");
+    assert(write(fd, req, (size_t)n) == n);
+    size_t have = 0;
+    while ((got = read(fd, body + have, sizeof body - 1 - have)) > 0) have += (size_t)got;
+    body[have] = 0;
+    assert(!strncmp(body, "HTTP/1.1 200", 12) && strstr(body, "\r\n\r\ne71fa2190541574b"));
+    close(fd);
+    unlink(agent);
     unlink(sock_path);
     rmdir(dir);
     puts("share clipboard ok");

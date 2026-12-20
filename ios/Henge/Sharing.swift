@@ -86,16 +86,17 @@ final class PasteToMac: ObservableObject {
     }
 
     /// Text of Henge's own at the Mac's cursor, with a Return after it if asked.
-    func put(_ text: String, thenReturn: Bool) {
-        guard !busy else { return }
+    @discardableResult
+    func put(_ text: String, thenReturn: Bool) async -> Bool {
+        guard !busy else { return false }
         busy = true
-        Task {
-            if await send(text), thenReturn {
-                try? await Task.sleep(nanoseconds: 700_000_000) // the paste first
-                Keys.press(Keys.enter)
-            }
-            busy = false
+        defer { busy = false }
+        guard await send(text) else { return false }
+        if thenReturn {
+            try? await Task.sleep(nanoseconds: 500_000_000) // the paste first
+            Keys.press(Keys.enter)
         }
+        return true
     }
 
     /// A picture, as PNG. Only a helper that knows pictures can take it: there is no typing one.

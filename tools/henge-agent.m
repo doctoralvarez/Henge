@@ -353,7 +353,73 @@ static void reportStatus(void) {
     report(status);
 }
 
+// ---- Terminal, for the commands saved in Henge ----
+
+static BOOL terminalIsInFront(void) {
+    __block BOOL front = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        front = [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Terminal"];
+    });
+    return front;
+}
+
+// Brings Terminal to the front, with a new window if asked, and says so once what is typed will go there.
+static void openTerminal(BOOL fresh) {
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSURL *terminal = [workspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
+    BOOL ready = !fresh && terminalIsInFront();
+    if (!ready && terminal) {
+        NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+        how.activates = YES;
+        dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+        __block BOOL failed = NO;
+        void (^done)(NSRunningApplication *, NSError *) = ^(NSRunningApplication *app, NSError *error) {
+            (void)app;
+            failed = error != nil;
+            dispatch_semaphore_signal(opened);
+        };
+        // A folder opens as a new window there.
+        if (fresh) [workspace openURLs:@[ [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES] ] withApplicationAtURL:terminal configuration:how completionHandler:done];
+        else [workspace openApplicationAtURL:terminal configuration:how completionHandler:done];
+        dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+        for (int i = 0; i < 100 && !failed && !(ready = terminalIsInFront()); i++) usleep(100000);
+        if (ready) usleep(fresh ? 900000 : 300000); // the window itself, after the app; what is typed before the prompt is kept
+    }
+    report(@{@"kind" : @"terminal", @"state" : ready ? @"ready" : @"failed"});
+}
+
+// ---- keeping up with Henge ----
+
+// Puts the helper this Henge comes with in this one's place, if they differ, and leaves: launchd starts the new one.
+static void updateItself(void) {
+    NSString *folder = NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent;
+    if (![folder.lastPathComponent isEqualToString:@"Henge"]) return; // not as the set up command puts it
+    NSString *idFile = [folder stringByAppendingPathComponent:@"agent-id"], *mine = [folder stringByAppendingPathComponent:@"henge-agent"];
+    int status = 0;
+    NSData *data = request(@"GET", @"/.henge/agent-id", nil, &status, NULL);
+    NSString *offered = status == 200 && data.length == 16 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    NSString *have = [NSString stringWithContentsOfFile:idFile encoding:NSUTF8StringEncoding error:NULL];
+    if (!offered || [have isEqualToString:offered]) return;
+
+    NSData *packed = request(@"GET", @"/.henge/agent", nil, &status, NULL);
+    NSString *new = [folder stringByAppendingPathComponent:@"henge-agent.new"], *gz = [new stringByAppendingString:@".gz"];
+    if (status != 200 || !packed.length || ![packed writeToFile:gz atomically:YES]) return;
+    // gunzip checks it is whole; then it has to run here.
+    BOOL good = run(@"/usr/bin/gunzip", @[ @"-f", gz ]) == 0 && chmod(new.fileSystemRepresentation, 0755) == 0 && run(new, @[ @"--check" ]) == 0;
+    if (good && [offered writeToFile:idFile atomically:YES encoding:NSUTF8StringEncoding error:NULL] &&
+        rename(new.fileSystemRepresentation, mine.fileSystemRepresentation) == 0) exit(0);
+    unlink(new.fileSystemRepresentation);
+    unlink(gz.fileSystemRepresentation);
+}
+
 static void act(NSString *ask) {
+    if ([ask hasPrefix:@"terminal "]) {
+        static dispatch_queue_t terminal;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ terminal = dispatch_queue_create("com.henge.agent.terminal", DISPATCH_QUEUE_SERIAL); });
+        dispatch_async(terminal, ^{ @autoreleasepool { openTerminal([ask hasSuffix:@"new"]); } });
+        return;
+    }
     if ([ask isEqualToString:@"shutdown"]) {
         // Not behind a cleaning that takes its time.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool { shutDown(); } });
@@ -406,7 +472,8 @@ static void keepMounted(void) {
     [task launchAndReturnError:NULL];
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--check")) return 0; // updateItself asks a new one whether it runs at all
     @autoreleasepool {
         lastChange = NSPasteboard.generalPasteboard.changeCount;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
@@ -414,6 +481,11 @@ int main(void) {
         worker = dispatch_queue_create("com.henge.agent.worker", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
         reporter = dispatch_queue_create("com.henge.agent.reporter", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followAsks(); });
+        // On the worker's queue, so never in the middle of something it was asked for.
+        dispatch_source_t update = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, worker);
+        dispatch_source_set_timer(update, DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+        dispatch_source_set_event_handler(update, ^{ @autoreleasepool { updateItself(); } });
+        dispatch_resume(update);
         dispatch_source_t beat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, reporter);
         dispatch_source_set_timer(beat, DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC, 2 * NSEC_PER_SEC);
         dispatch_source_set_event_handler(beat, ^{ @autoreleasepool { reportStatus(); } });

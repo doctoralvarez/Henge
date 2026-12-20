@@ -683,6 +683,7 @@ static const char install_script[] =
     "launchctl bootout \"gui/$(id -u)/com.henge.agent\" 2>/dev/null\n"
     "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent | gunzip > \"$D/henge-agent\" || { echo 'Could not reach Henge.'; exit 1; }\n"
     "chmod 755 \"$D/henge-agent\"\n"
+    "curl -fsS http://" HV_SHARE_ADDR "/.henge/agent-id > \"$D/agent-id\"\n"
     "cat > \"$P\" <<EOF\n"
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
     "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
@@ -777,6 +778,24 @@ static int serve_agent(Conn *c, Request *r) {
                                : respond_empty(c, r, 500, "Internal Server Error");
     free(data);
     return rc;
+}
+
+/* Which helper this Henge comes with: a number of its file's bytes. One that was set up by another Henge sees it isn't the
+   same, and puts this one in its place (updateItself in tools/henge-agent.m). */
+static int serve_agent_id(Conn *c, Request *r) {
+    if (body_discard(c, r) != 0) return -1;
+    int fd = agent_path[0] ? open(agent_path, O_RDONLY) : -1;
+    if (fd < 0) return respond_empty(c, r, 404, "Not Found");
+    uint64_t h = 14695981039346656037ull;
+    unsigned char piece[4096];
+    ssize_t n;
+    while ((n = read(fd, piece, sizeof piece)) > 0)
+        for (ssize_t i = 0; i < n; i++) h = (h ^ piece[i]) * 1099511628211ull;
+    close(fd);
+    if (n < 0) return respond_empty(c, r, 500, "Internal Server Error");
+    char id[20];
+    snprintf(id, sizeof id, "%016llx", (unsigned long long)h);
+    return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", id, 16);
 }
 
 /* GET ?since=N waits up to 25 s for a newer clipboard than N. A helper that has just started asks with an N no clipboard
@@ -935,6 +954,7 @@ static int serve_henge(Conn *c, Request *r) {
         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", spotlight_script, sizeof spotlight_script - 1);
     }
     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_agent(c, r);
+    if (!strcmp(what, "agent-id") && !strcmp(r->method, "GET")) return serve_agent_id(c, r);
     if (!strcmp(what, "ask") && !strcmp(r->method, "GET")) return ask_get(c, r);
     if (!strcmp(what, "report") && !strcmp(r->method, "PUT")) return report_put(c, r);
     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);

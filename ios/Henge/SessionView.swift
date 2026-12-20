@@ -44,6 +44,7 @@ struct SessionView: View {
     @State private var confirmStop = false
     @State private var showTools = false
     @State private var showCommands = false
+    @State private var showPanel = false
     @State private var suspending = false
     @State private var bootCPUs = 0
     @State private var zoomCentre = CGPoint(x: 0.5, y: 0.5) // where the zoomed view is, 0...1 of the Mac's screen
@@ -108,6 +109,7 @@ struct SessionView: View {
                     } else {
                         floatingControls(layout)
                     }
+                    if showPanel { commandPanel(full, insets) }
                     if let note = paster.note {
                         Text(note)
                             .font(.system(size: 15, weight: .medium))
@@ -244,7 +246,7 @@ struct SessionView: View {
     }
 
     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
-    private var pointerNeeded: Bool { state == 2 || showDetails || showTools || showCommands || confirmStop || error != nil }
+    private var pointerNeeded: Bool { state == 2 || showDetails || showTools || showCommands || showPanel || confirmStop || error != nil }
 
     // MARK: Layout
 
@@ -402,7 +404,7 @@ struct SessionView: View {
         case .missionControl: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.control], Keys.up) }
         case .screenshot: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.shift, Keys.command], Keys.five) }
         case .forceQuit: tool(kind.symbol, kind.title, tint: tint) { switcher.shortcut([Keys.option, Keys.command], Keys.escape) }
-        case .commands: commandsTool(tint: tint)
+        case .commands: tool(kind.symbol, kind.title, tint: showPanel ? Desk.accentLight : tint) { toggleCommands() }
         case .tools: tool(kind.symbol, kind.title, tint: MacHelper.shared.runners.contains(where: \.busy) ? Desk.accentLight : tint) { showTools = true }
         case .details: tool(kind.symbol, kind.title, tint: tint) { showDetails = true }
         case .power: tool(kind.symbol, kind.title, tint: Desk.bad) { stopTapped() }
@@ -448,22 +450,19 @@ struct SessionView: View {
         .accessibilityLabel("Quit the app in front on the Mac")
     }
 
-    /// The saved commands; the one picked goes to the Mac's cursor.
-    private func commandsTool(tint: Color) -> some View {
-        Menu {
-            ForEach(CommandLibrary.shared.all) { command in
-                Button(command.title.isEmpty ? command.text : command.title) { CommandLibrary.shared.send(command) }
-            }
-            Divider()
-            Button("Edit…", systemImage: "pencil") { showCommands = true }
-        } label: {
-            Image(systemName: "terminal")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(minWidth: 32, maxWidth: 44, minHeight: 44, maxHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("My commands")
+    /// Shows the saved commands, with a new Terminal window in front on the Mac to run them in.
+    private func toggleCommands() {
+        showPanel.toggle()
+        if showPanel { Task { await CommandLibrary.shared.openTerminal() } }
+    }
+
+    /// Beside the right edge, under the controls; the Mac stays in use around it.
+    private func commandPanel(_ full: CGSize, _ insets: EdgeInsets) -> some View {
+        let width = min(full.width - 32, 300), height = min(full.height * 0.6, 84 + CGFloat(max(CommandLibrary.shared.all.count, 1)) * 62)
+        return CommandPanel(edit: { showCommands = true }, close: { showPanel = false })
+            .frame(width: width, height: height)
+            .position(x: full.width - insets.trailing - 16 - width / 2, y: insets.top + 84 + height / 2)
+            .transition(.opacity)
     }
 
     /// Where a notice goes at the top: under the controls when they are there, so it never covers them.
@@ -816,6 +815,7 @@ struct SessionView: View {
                 showDetails = false
                 showTools = false
                 showCommands = false
+                showPanel = false
                 confirmStop = false
                 zoomFollowing?.cancel()
                 AppSwitcher.shared.finish()

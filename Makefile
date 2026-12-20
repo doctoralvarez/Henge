@@ -54,7 +54,8 @@ RESTORE_OBJ = $(patsubst third_party/%.c,$(RB)/%.o,$(IRECV_SRC) $(MUXD_SRC) $(ID
 $(B)/henge-agent: tools/henge-agent.m tools/henge-agent.plist
 	@mkdir -p $(B)
 	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework ApplicationServices -Wl,-sectcreate,__TEXT,__info_plist,tools/henge-agent.plist $< -o $@
-	codesign -f -s - $@
+	# Known to macOS by its name, not by this build's bytes, so what the person allowed it stays allowed after an update.
+	codesign -f -s - -i com.henge.agent '-r=designated => identifier "com.henge.agent"' $@
 
 # Compressed in the app: tools that sign an IPA would try to sign a bare Mach-O too.
 $(B)/henge-agent.gz: $(B)/henge-agent

@@ -356,11 +356,7 @@
 "My commands" = "Mis comandos";
 "New command" = "Comando nuevo";
 "Command" = "Comando";
-"Edit…" = "Editar…";
 "Save" = "Guardar";
-"In a session, the commands button of the controls puts one at the Mac's cursor: click in Terminal first. Don't keep passwords or tokens here; they are saved as plain text." = "En una sesión, el botón de comandos de la barra pone uno en el cursor del Mac: antes haz clic en Terminal. No guardes aquí contraseñas ni tokens; se guardan como texto sin cifrar.";
-"Press Return after it" = "Pulsar Retorno después";
-"It runs at once, wherever the Mac's cursor is. Henge can't check that it is in Terminal." = "Se ejecuta de inmediato, donde esté el cursor del Mac. Henge no puede comprobar que esté en Terminal.";
 "Keep the Mac awake" = "Mantener el Mac despierto";
 "Free space" = "Espacio libre";
 "What uses the processor" = "Qué usa el procesador";
@@ -434,3 +430,10 @@
 "Taking a snapshot…" = "Tomando la instantánea…";
 "Going back…" = "Volviendo…";
 "Before going back" = "Antes de volver";
+"In a session, the commands button of the controls opens Terminal on the Mac and shows these: a tap runs one there. Don't keep passwords or tokens here; they are saved as plain text." = "En una sesión, el botón de comandos de la barra abre Terminal en el Mac y muestra estos: un toque ejecuta uno ahí. No guardes aquí contraseñas ni tokens; se guardan como texto sin cifrar.";
+"Only type it, without Return" = "Solo escribirlo, sin Retorno";
+"Otherwise it runs as soon as you tap it. If it asks for a password, type it on the Mac yourself." = "Si no, se ejecuta en cuanto lo tocas. Si pide una contraseña, escríbela tú en el Mac.";
+"Terminal didn't come to the front on the Mac. Open it there and try again." = "Terminal no quedó al frente en el Mac. Ábrela ahí e inténtalo de nuevo.";
+"This needs the newest helper on the Mac: tap Mac tools, Type the Set Up Command, once." = "Esto necesita el ayudante más nuevo en el Mac: toca Herramientas del Mac, Escribir el comando de configuración, una sola vez.";
+"New Terminal window" = "Ventana nueva de Terminal";
+"Edit commands" = "Editar comandos";

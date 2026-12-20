@@ -58,6 +58,7 @@ final class MacHelper: ObservableObject {
     private var toldDenied = false
     private var toldGraphics: Set<String> = []
     private var wasAway = false
+    private var terminalReady: Bool?
     private var cleanAskedAt = Date.distantPast
 
     /// Whether the Mac is doing something worth keeping the device awake for.
@@ -92,6 +93,20 @@ final class MacHelper: ObservableObject {
         ask("shutdown")
     }
 
+    /// Brings the Mac's Terminal to the front, in a new window if asked. True once what is typed goes there.
+    func terminal(new: Bool) async -> Bool {
+        guard henge_share_ask_seen() >= 0, henge_share_ask_seen() < 40 else { return false }
+        terminalReady = nil
+        ask(new ? "terminal new" : "terminal front")
+        for _ in 0..<300 { // a slow Mac takes a while to open it the first time
+            listen(away: false)
+            if let terminalReady { return terminalReady }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if henge_vm_state() != 1 { return false }
+        }
+        return false
+    }
+
     func scanXcode() {
         sizes = nil
         freed = nil
@@ -112,15 +127,19 @@ final class MacHelper: ObservableObject {
     func tick(away: Bool) {
         let seen = henge_share_ask_seen(), now = seen >= 0 && seen < 40
         if reachable != now { reachable = now }
+        listen(away: away)
+        if cleaning, Date().timeIntervalSince(cleanAskedAt) > 1800 { cleaning = false } // the helper went away in the middle
+        if away, !wasAway { warnAboutGraphics() }
+        wasAway = away
+        if reachable { keepSpotlightInStep() }
+    }
+
+    private func listen(away: Bool) {
         while let text = henge_share_take_report() {
             let data = Data(bytes: text, count: strlen(text))
             free(text)
             if let report = try? JSONDecoder().decode(Report.self, from: data) { take(report, away: away) }
         }
-        if cleaning, Date().timeIntervalSince(cleanAskedAt) > 1800 { cleaning = false } // the helper went away in the middle
-        if away, !wasAway { warnAboutGraphics() }
-        wasAway = away
-        if reachable { keepSpotlightInStep() }
     }
 
     private func take(_ report: Report, away: Bool) {
@@ -136,6 +155,7 @@ final class MacHelper: ObservableObject {
         case "shutdown":
             shutdown = report.state == "asked" ? .asked : report.state == "consent" ? .consent : .failed
             HengeLog.log("helper", "shutdown: \(report.state ?? "?") (\(report.code ?? 0))")
+        case "terminal": terminalReady = report.state == "ready"
         case "xcode":
             sizes = Dictionary((report.items ?? []).map { ($0.id, $0.bytes) }, uniquingKeysWith: { $1 })
             if report.freed != nil { cleaning = false }

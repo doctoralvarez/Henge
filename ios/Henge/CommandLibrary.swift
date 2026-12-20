@@ -9,8 +9,8 @@ final class CommandLibrary: ObservableObject {
         var id = UUID()
         var title = ""
         var text = ""
-        /// Press Return after it. Henge can't see what has the keyboard, so this is off unless asked for.
-        var run = false
+        /// Leave it at the prompt, to be finished or looked at before Return.
+        var onlyType: Bool?
     }
 
     private static let key = "henge.commands"
@@ -30,9 +30,33 @@ final class CommandLibrary: ObservableObject {
         }
     }
 
-    /// Puts it at the Mac's cursor: pasted when sharing is set up there, else typed.
-    func send(_ command: Command) {
-        PasteToMac.shared.put(command.text, thenReturn: command.run)
+    /// The one on its way to the Mac.
+    @Published private(set) var sending: UUID?
+    /// Terminal is being opened.
+    @Published private(set) var opening = false
+
+    /// Opens a new Terminal window on the Mac, ready to be typed into.
+    func openTerminal() async {
+        guard !opening, sending == nil else { return }
+        opening = true
+        defer { opening = false }
+        if await !MacHelper.shared.terminal(new: true) { explain() }
+    }
+
+    /// Types it in Terminal and presses Return. Terminal is brought to the front first; if that can't be made sure of,
+    /// nothing is typed: Return could run or send something elsewhere.
+    func send(_ command: Command) async {
+        guard sending == nil, !opening else { return }
+        sending = command.id
+        defer { sending = nil }
+        guard await MacHelper.shared.terminal(new: false) else { return explain() }
+        await PasteToMac.shared.put(command.text.trimmingCharacters(in: .newlines), thenReturn: command.onlyType != true)
+    }
+
+    private func explain() {
+        PasteToMac.shared.show(MacHelper.shared.reachable
+            ? L("Terminal didn't come to the front on the Mac. Open it there and try again.")
+            : L("This needs the newest helper on the Mac: tap Mac tools, Type the Set Up Command, once."))
     }
 }
 
@@ -56,7 +80,7 @@ struct CommandLibraryView: View {
                 .onDelete { library.all.remove(atOffsets: $0) }
                 Button { editing = CommandLibrary.Command() } label: { Label("New command", systemImage: "plus") }
             } footer: {
-                Text("In a session, the commands button of the controls puts one at the Mac's cursor: click in Terminal first. Don't keep passwords or tokens here; they are saved as plain text.")
+                Text("In a session, the commands button of the controls opens Terminal on the Mac and shows these: a tap runs one there. Don't keep passwords or tokens here; they are saved as plain text.")
             }
         }
         .navigationTitle("My commands")
@@ -87,9 +111,9 @@ private struct CommandEditor: View {
                         .autocorrectionDisabled()
                 }
                 Section {
-                    Toggle("Press Return after it", isOn: $command.run)
+                    Toggle("Only type it, without Return", isOn: Binding(get: { command.onlyType == true }, set: { command.onlyType = $0 ? true : nil }))
                 } footer: {
-                    Text("It runs at once, wherever the Mac's cursor is. Henge can't check that it is in Terminal.")
+                    Text("Otherwise it runs as soon as you tap it. If it asks for a password, type it on the Mac yourself.")
                 }
             }
             .navigationTitle("Command")
@@ -109,5 +133,62 @@ private struct CommandEditor: View {
                 }
             }
         }
+    }
+}
+
+/// Over the running Mac: the saved commands, which stay there to be tapped one after another.
+struct CommandPanel: View {
+    @ObservedObject private var library = CommandLibrary.shared
+    let edit: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                Text("My commands").font(.system(size: 16, weight: .semibold))
+                if library.opening { ProgressView().padding(.leading, 6) }
+                Spacer()
+                button("macwindow.badge.plus", "New Terminal window") { Task { await library.openTerminal() } }
+                button("pencil", "Edit commands", edit)
+                button("xmark", "Close", close)
+            }
+            .padding(.leading, 14).padding(.trailing, 4).padding(.top, 4)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(library.all) { command in
+                        Button { Task { await library.send(command) } } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(command.title.isEmpty ? command.text : command.title).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                                    Text(command.text).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
+                                if library.sending == command.id { ProgressView() }
+                                else { Image(systemName: command.onlyType == true ? "character.cursor.ibeam" : "return").foregroundStyle(.secondary) }
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(library.sending != nil || library.opening)
+                    }
+                }
+                .padding(8)
+            }
+        }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func button(_ symbol: String, _ title: LocalizedStringKey, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(width: 40, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 }

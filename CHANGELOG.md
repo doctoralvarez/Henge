@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.1 (113)
+
+- The helper inside the Mac keeps itself up to date from now on: the set up command is needed this once, and no more.
+- My commands opens a new Terminal window on the Mac and stays on screen: a tap types a command there and presses Return.
+
 ## 0.6.0 (112)
 
 - Snapshots, in a Mac's settings: the Mac as it is at one moment, made at once and taking room only for what changes after.
