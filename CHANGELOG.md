@@ -4,6 +4,11 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.4 (116)
+
+- While a Mac is set to update macOS it starts with 3 CPUs at most, and with its usual number again after it is shut down.
+  macOS 27.2 panicked with 6 while it prepared 27.3, and updated with 3.
+
 ## 0.6.3 (115)
 
 - Get Ready to Update macOS, in a Mac's settings: takes a snapshot and starts the Mac as the virtual model it was installed

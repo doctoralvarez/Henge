@@ -599,7 +599,7 @@ struct SessionView: View {
         NavigationStack {
             List {
                 Section(phase) {
-                    LabeledContent("CPUs on", value: "\(cpusOn)/\(cpus)")
+                    LabeledContent("CPUs on", value: "\(cpusOn)/\(bootCPUs > 0 ? bootCPUs : cpus)")
                     LabeledContent("Temperature", value: L(Self.thermalLabel(thermalState)))
                     LabeledContent("Translated blocks", value: String(format: "%.1f M/s", blocksPerSecond / 1e6))
                     LabeledContent("Network frames", value: L("%lld out, %lld in", Int(framesOut), Int(framesIn)))
@@ -758,7 +758,9 @@ struct SessionView: View {
         var rc: Int32 = -1
         // A saved Mac goes on with what it was saved with.
         let saved = InstantResume.savedLaunch(of: mac)
-        var launch = saved ?? (ramMB: ram, cpus: cpus)
+        // Fewer CPUs while macOS updates: 27.2 panicked preparing 27.3 with six (a corrupt kernel list), and updated with three.
+        let startCPUs = updatingOS == true ? min(cpus, VirtualMac.updatingCPUs) : cpus
+        var launch = saved ?? (ramMB: ram, cpus: startCPUs)
         if let at = InstantResume.saved(for: mac, ramMB: launch.ramMB, cpus: launch.cpus) {
             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
             let t0 = Date()
@@ -773,8 +775,8 @@ struct SessionView: View {
         }
         InstantResume.discard(for: mac) /* used or out of date: the disk moves on from here */
         if rc != 0 {
-            launch = (ramMB: ram, cpus: cpus)
-            rc = henge_vm_boot(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, mac.seed, ram, Int32(cpus), &buffer, buffer.count)
+            launch = (ramMB: ram, cpus: startCPUs)
+            rc = henge_vm_boot(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, mac.seed, ram, Int32(startCPUs), &buffer, buffer.count)
         }
         if rc != 0 {
             error = String(cString: buffer)
@@ -790,7 +792,7 @@ struct SessionView: View {
         Machines.shared.update(used)
         MacMonitor.shared.begin(used, started: started)
         if updatingOS == true {
-            HengeLog.log("session", "started to update macOS, as the model it was installed with")
+            HengeLog.log("session", "started to update macOS, as the model it was installed with, on \(launch.cpus) CPUs")
             paster.show(L("Ready to update macOS: System Settings, General, Software Update. Keep Henge open."))
         }
         var lastBlocks = henge_vm_blocks()

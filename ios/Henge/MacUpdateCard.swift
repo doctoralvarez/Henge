@@ -11,7 +11,7 @@ struct MacUpdateCard: View {
         VStack(alignment: .leading, spacing: 11) {
             if mac.updatingOS == true {
                 Label("Ready to update", systemImage: "checkmark.circle.fill").font(.system(size: 16, weight: .semibold))
-                Text("Start this Mac and open System Settings, General, Software Update. It restarts by itself a few times. When the new macOS is on, choose Shut Down macOS: the next start has its usual identity again.")
+                Text("Start this Mac and open System Settings, General, Software Update. It restarts by itself a few times, and uses 3 CPUs at most meanwhile. When the new macOS is on, choose Shut Down macOS: the next start has its usual identity and CPUs again.")
                     .font(.system(size: 13)).foregroundStyle(Desk.dim)
                 Button("Cancel") {
                     if InstantResume.hasSave(for: mac) {

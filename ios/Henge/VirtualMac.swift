@@ -150,6 +150,8 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     /// Ready to update macOS: it starts with the model it was installed with, which Apple signs updates for, until it is
     /// shut down. Restarts keep it, since an update restarts several times.
     var updatingOS: Bool?
+    /// The most CPUs it starts with while it updates.
+    static let updatingCPUs = 3
 
     var hardwareProductName: String?
     var hardwareModelID: String?
