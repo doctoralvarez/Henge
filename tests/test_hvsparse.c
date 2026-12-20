@@ -50,6 +50,14 @@ int main(void) {
     assert(pwrite(fd, "end", 3, full - 3) == 3);
     close(fd);
 
+    /* A copy to another volume: the same, with the zeros left out, and what it takes is known before. */
+    last = calls = 0;
+    assert(hv_sparse_copy(disk, back, progress, NULL) == 0 && calls && size_of(back) == full);
+    snprintf(buf, 200, "cmp '%s' '%s'", disk, back);
+    assert(system(buf) == 0);
+    assert(hv_sparse_room_raw(back) <= hv_sparse_room_raw(disk) && hv_sparse_room_raw(back) < 250ull << 20);
+    assert(hv_sparse_room(disk) == 0 && hv_sparse_copy(disk, disk, NULL, NULL) != 0);
+
     for (int small = 0; small < 2; small++) {
         last = calls = 0;
         assert((small ? hv_sparse_pack_small : hv_sparse_pack_progress)(disk, packed, progress, NULL) == 0 && calls);
@@ -58,6 +66,8 @@ int main(void) {
         assert(hv_sparse_verify(disk, packed, progress, NULL) == 0);
         last = 0;
         assert(hv_sparse_unpack(packed, back, progress, NULL) == 0);
+        uint64_t room = hv_sparse_room(packed);
+        assert(room && room <= (uint64_t)full && hv_sparse_room_raw(back) <= room + (16 << 20));
         assert(size_of(back) == full && hv_sparse_verify(back, packed, NULL, NULL) == 0);
         char cmd[200];
         snprintf(cmd, sizeof cmd, "cmp '%s' '%s'", disk, back);
@@ -80,6 +90,7 @@ int main(void) {
         }
         assert(hv_sparse_verify(disk, packed, NULL, NULL) == 0);
         assert(truncate(packed, n - 40) == 0);
+        assert(hv_sparse_room(packed) == 0);
         assert(hv_sparse_verify(disk, packed, NULL, NULL) != 0 && hv_sparse_unpack(packed, back, NULL, NULL) != 0);
     }
     unlink(disk), unlink(packed), unlink(back), rmdir(dir);

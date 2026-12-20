@@ -11,7 +11,7 @@
 "Add a Mac" = "Agregar un Mac";
 "Installing %@…" = "Instalando %@…";
 "See" = "Ver";
-"Unpacking %@'s disk… %.0f%%" = "Descomprimiendo el disco de %@… %.0f%%";
+"Bringing in %@… %.0f%%" = "Trayendo %@… %.0f%%";
 "Bringing in %@…" = "Trayendo %@…";
 "No Mac yet" = "Aún no hay ningún Mac";
 "Install macOS on this %@, or bring in a Mac made on a computer." = "Instala macOS en este %@ o trae un Mac creado en una computadora.";
@@ -175,7 +175,7 @@
 "While a Mac runs" = "Mientras funciona un Mac";
 "Live Activity" = "Actividad en vivo";
 "Notifications" = "Notificaciones";
-"Build mode shows the Mac's screen at 8 frames a second and has macOS draw at 30 Hz, for long work such as compiling. The Live Activity needs Henge installed with its app extensions. Notifications come when the Mac turns off, the device gets hot or Henge is short of memory, if Henge isn't in front. Applies the next time a Mac starts; build mode can also be changed from the session's controls." = "El modo compilación muestra la pantalla del Mac a 8 cuadros por segundo y hace que macOS dibuje a 30 Hz, para trabajos largos como compilar. La actividad en vivo necesita que Henge esté instalado con sus extensiones. Las notificaciones avisan cuando el Mac se apaga, el dispositivo se calienta o a Henge le falta memoria, si Henge no está al frente. Se aplica la próxima vez que inicie un Mac; el modo compilación también se cambia desde los controles de la sesión.";
+"Build mode shows the Mac's screen at 8 frames a second and has macOS draw at 30 Hz, for long work such as compiling. The Live Activity needs Henge installed with its app extensions. Notifications come when the Mac turns off, the device gets hot or is almost full, or Henge is short of memory, if Henge isn't in front. Applies the next time a Mac starts; build mode can also be changed from the session's controls." = "El modo compilación muestra la pantalla del Mac a 8 cuadros por segundo y hace que macOS dibuje a 30 Hz, para trabajos largos como compilar. La actividad en vivo necesita que Henge esté instalado con sus extensiones. Las notificaciones avisan cuando el Mac se apaga, el dispositivo se calienta o casi no tiene espacio, o a Henge le falta memoria, si Henge no está al frente. Se aplica la próxima vez que inicie un Mac; el modo compilación también se cambia desde los controles de la sesión.";
 "Instant Resume" = "Reanudar al instante";
 "Resume where you left off" = "Continuar donde lo dejaste";
 "Mac Apps" = "Apps de Mac";
@@ -448,3 +448,17 @@
 "This Mac is suspended. Open it and choose Shut Down macOS first." = "Este Mac está suspendido. Ábrelo y elige primero Apagar macOS.";
 "Before updating macOS" = "Antes de actualizar macOS";
 "Ready to update macOS: System Settings, General, Software Update. Keep Henge open." = "Listo para actualizar macOS: Ajustes del Sistema, General, Actualización de software. Deja Henge abierto.";
+"%@ freed if deleted" = "Al borrarla se liberan %@";
+"%@ had %lld GB of memory. Here it starts with %lld GB, which suits this device; change it in its settings." = "%@ tenía %lld GB de memoria. Aquí arranca con %lld GB, que es lo adecuado para este dispositivo; se cambia en sus ajustes.";
+"%@ is almost full" = "El %@ está casi lleno";
+"OK" = "OK";
+"The Mac's disk needs room here to grow: with none left, macOS can fail or lose data. Free some, or shut the Mac down." = "El disco del Mac necesita espacio aquí para crecer: si se acaba, macOS puede fallar o perder datos. Libera espacio o apaga el Mac.";
+"The device is hot: this Mac started with %lld CPUs. The next start uses the usual number if it has cooled." = "El dispositivo está caliente: este Mac arrancó con %lld CPU. El siguiente arranque usa las de siempre si ya se enfrió.";
+"The disk could not be brought in. Check the drive, its cable and the free space here, and try again." = "No se pudo traer el disco. Revisa la unidad, su cable y el espacio libre aquí, e inténtalo de nuevo.";
+"There is not enough room: %@ needs about %@ free here, and there is %@." = "No hay espacio suficiente: %@ necesita unos %@ libres aquí, y hay %@.";
+"This Mac's disk can't be read: the copy is damaged or was cut short." = "No se puede leer el disco de este Mac: la copia está dañada o incompleta.";
+"Crash reports" = "Informes de fallos";
+"No crash reports" = "Sin informes de fallos";
+"One is kept when macOS panics, the Mac stops by itself, or Henge is closed with the Mac running: the last part of the log, with what the Mac was started with. The newest 10 stay. They are in Files too, Henge, Crash reports, and go nowhere unless you share them." = "Se guarda uno cuando macOS sufre un kernel panic, el Mac se detiene solo o Henge se cierra con el Mac encendido: la última parte del registro y con qué se arrancó el Mac. Se quedan los 10 más nuevos. También están en Archivos, Henge, Crash reports, y no salen de aquí si no los compartes.";
+"Slow down when hot" = "Bajar el ritmo al calentarse";
+"When the device is hot, the Mac's screen draws at 15 frames a second until it has cooled, and a Mac started then uses 3 CPUs at most. The CPUs of one that is already running stay as they are: macOS can't lose them safely." = "Si el dispositivo está caliente, la pantalla del Mac se dibuja a 15 cuadros por segundo hasta que se enfríe, y un Mac que arranque en ese momento usa 3 CPU como máximo. Las CPU de uno ya encendido no cambian: quitárselas a macOS no es seguro.";

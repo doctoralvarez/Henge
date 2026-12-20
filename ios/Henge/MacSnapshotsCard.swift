@@ -5,6 +5,7 @@ struct MacSnapshotsCard: View {
     @Binding var mac: VirtualMac
     @ObservedObject private var machines = Machines.shared
     @State private var all: [MacSnapshot] = []
+    @State private var room: [UUID: Int64] = [:]
     @State private var naming = false
     @State private var name = ""
     @State private var goingBack: MacSnapshot?
@@ -18,6 +19,9 @@ struct MacSnapshotsCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(one.name).font(.system(size: 16))
                         Text(one.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                        if let bytes = room[one.id] {
+                            Text(L("%@ freed if deleted", ByteText.string(bytes))).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                        }
                     }
                     Spacer()
                     Menu {
@@ -60,7 +64,17 @@ struct MacSnapshotsCard: View {
         })
     }
 
-    private func reload() { all = MacSnapshots.all(of: mac.directory) }
+    private func reload() {
+        let directory = mac.directory, found = MacSnapshots.all(of: directory)
+        all = found
+        Task {
+            room = await Task.detached(priority: .utility) { () -> [UUID: Int64] in
+                var sizes: [UUID: Int64] = [:]
+                for one in found { sizes[one.id] = MacSnapshots.room(one.id, of: directory) }
+                return sizes
+            }.value
+        }
+    }
 
     private func take() {
         let given = name.trimmingCharacters(in: .whitespacesAndNewlines)

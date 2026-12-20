@@ -22,4 +22,11 @@ int hv_sparse_pack_small(const char *src, const char *dst, void (*progress)(uint
 /* Both: unpack into a sparse file. progress(done, total, opaque) may be NULL. Returns 0 or -1. */
 int hv_sparse_unpack(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
 
+/* How many bytes of disk a packed file of either kind takes once unpacked, or an unpacked disk image takes as it is,
+   its holes left out. Reads only the records' headers. 0 if it can't be told (not such a file, or cut short). */
+uint64_t hv_sparse_room(const char *packed);
+uint64_t hv_sparse_room_raw(const char *src);
+/* Copies a raw image to another volume, zeros as holes. progress may be NULL. Returns 0 or -1. */
+int hv_sparse_copy(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
+
 #endif

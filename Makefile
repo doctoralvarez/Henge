@@ -133,6 +133,12 @@ $(B)/test_serial: tests/test_serial.c devices/serial.c devices/serial.h | $(B)
 
 $(B)/test_legacy_vmm: tests/test_legacy_vmm.c host/legacy_vmm.h $(ENGINE) | $(B)
 	$(CC) $(CFLAGS) tests/test_legacy_vmm.c $(ENGINE) -o $@
+$(B)/test_mp: tests/test_mp.c tests/mp_programs.S $(ENGINE)
+	$(CC) $(CFLAGS) tests/test_mp.c tests/mp_programs.S $(ENGINE) -o $@
+test-mp: $(B)/test_mp
+	$(B)/test_mp
+.PHONY: test-mp
+
 $(B)/test_%: tests/test_%.c tests/%_programs.S tests/harness.S tests/harness.h $(ENGINE)
 	$(CC) $(CFLAGS) -Itests tests/test_$*.c tests/$*_programs.S tests/harness.S $(ENGINE) -o $@
 

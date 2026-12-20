@@ -759,7 +759,9 @@ struct SessionView: View {
         // A saved Mac goes on with what it was saved with.
         let saved = InstantResume.savedLaunch(of: mac)
         // Fewer CPUs while macOS updates: 27.2 panicked preparing 27.3 with six (a corrupt kernel list), and updated with three.
-        let startCPUs = updatingOS == true ? min(cpus, VirtualMac.updatingCPUs) : cpus
+        var startCPUs = updatingOS == true ? min(cpus, VirtualMac.updatingCPUs) : cpus
+        let heldBack = MacMonitor.coolsDown && MacMonitor.isHot() && startCPUs > MacMonitor.hotCPUs
+        if heldBack { startCPUs = MacMonitor.hotCPUs }
         var launch = saved ?? (ramMB: ram, cpus: startCPUs)
         if let at = InstantResume.saved(for: mac, ramMB: launch.ramMB, cpus: launch.cpus) {
             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
@@ -790,10 +792,14 @@ struct SessionView: View {
         used.lastUsed = started
         used.updatingOS = updatingOS
         Machines.shared.update(used)
-        MacMonitor.shared.begin(used, started: started)
+        MacMonitor.shared.begin(used, started: started, cpus: launch.cpus, ramMB: Int(launch.ramMB))
         if updatingOS == true {
             HengeLog.log("session", "started to update macOS, as the model it was installed with, on \(launch.cpus) CPUs")
             paster.show(L("Ready to update macOS: System Settings, General, Software Update. Keep Henge open."))
+        }
+        if heldBack, launch.cpus == startCPUs {
+            HengeLog.log("session", "hot: started on \(startCPUs) CPUs")
+            if updatingOS != true { paster.show(L("The device is hot: this Mac started with %lld CPUs. The next start uses the usual number if it has cooled.", startCPUs)) }
         }
         var lastBlocks = henge_vm_blocks()
         var lastTime = Date()

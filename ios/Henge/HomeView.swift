@@ -103,7 +103,10 @@ struct HomeView: View {
         }
         if let name = machines.importing {
             NoticeRow(symbol: "square.and.arrow.down.fill",
-                      text: machines.unpacked > 0 ? L("Unpacking %@'s disk… %.0f%%", name, machines.unpacked * 100) : L("Bringing in %@…", name))
+                      text: machines.brought > 0 ? L("Bringing in %@… %.0f%%", name, machines.brought * 100) : L("Bringing in %@…", name))
+        }
+        if let note = machines.importNote {
+            Button { machines.importNote = nil } label: { NoticeRow(symbol: "memorychip", text: note, trailing: L("OK")) }
         }
         if let text = machines.working {
             TimelineView(.periodic(from: .now, by: 5)) { _ in

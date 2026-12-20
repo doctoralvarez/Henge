@@ -118,7 +118,9 @@ final class Machines: ObservableObject {
             || fm.fileExists(atPath: folder.appendingPathComponent(packedDisk).path)
     }
 
-    @Published private(set) var unpacked: Double = 0
+    /// While one is brought in: how far its disk is, and what the person should know afterwards.
+    @Published private(set) var brought: Double = 0
+    @Published var importNote: String?
     /// While a Mac is being exported: its name and how far along.
     @Published private(set) var exporting: String?
     @Published private(set) var exported: Double = 0
@@ -210,7 +212,7 @@ final class Machines: ObservableObject {
     }
 
     private func collect() async {
-        guard importing == nil, let items = try? FileManager.default.contentsOfDirectory(at: Self.inbox, includingPropertiesForKeys: nil) else { return }
+        guard !busy, let items = try? FileManager.default.contentsOfDirectory(at: Self.inbox, includingPropertiesForKeys: nil) else { return }
         for folder in items where Self.hasDisk(folder) && Self.required.allSatisfy({ FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }) {
             await adopt(folder, move: true)
         }
@@ -225,49 +227,90 @@ final class Machines: ObservableObject {
         }
     }
 
+    /// The disk is brought in off the main thread, with the screen kept on: tens of gigabytes take minutes, and iOS closes an
+    /// app that stands still that long. Whatever cuts it short, the folder it came from is whole until the Mac is listed, and
+    /// what was already written here goes.
     private func adopt(_ folder: URL, move: Bool) async {
+        guard !busy else {
+            if !move { lastError = L("Henge is busy with another Mac's disk. Try again when it is done.") }
+            return
+        }
+        importing = folder.lastPathComponent
+        brought = 0
+        importNote = nil
+        BackgroundKeeper.shared.hold()
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            importing = nil
+            if ![1, 3, 4].contains(henge_vm_state()) { UIApplication.shared.isIdleTimerDisabled = false }
+            BackgroundKeeper.shared.letGo()
+        }
         do {
-            let data = try Data(contentsOf: folder.appendingPathComponent("machine.json"))
-            let info = try JSONDecoder().decode(MachineFile.self, from: data)
-            let missing = Self.required.filter { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
-            guard missing.isEmpty, Self.hasDisk(folder) else { throw message("The folder is missing \((missing + (Self.hasDisk(folder) ? [] : ["disk.img"])).joined(separator: ", ")).") }
-            var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
-                                 ramMB: info.ramMB ?? 2048, diskBytes: 0)
-            importing = mac.name
-            unpacked = 0
-            let dest = mac.directory
-            let fm = FileManager.default
-            try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-            excludeFromBackup()
-            for name in ["AVPBooter.vmapple2.bin", "auxiliary.bin", "machine.json", "disk.img"] {
-                let from = folder.appendingPathComponent(name)
-                guard fm.fileExists(atPath: from.path) else { continue }
-                if move { try fm.moveItem(at: from, to: dest.appendingPathComponent(name)) }
-                else { try fm.copyItem(at: from, to: dest.appendingPathComponent(name)) }
-            }
-            let packed = folder.appendingPathComponent(Self.packedDisk)
-            if fm.fileExists(atPath: packed.path) {
-                // Off the main thread: unpacking tens of gigabytes takes minutes.
-                let target = mac.disk.path, source = packed.path
-                let ok = await Task.detached { () -> Bool in
-                    hv_sparse_unpack(source, target, { done, total, _ in
-                        let fraction = Double(done) / Double(max(total, 1))
-                        Task { @MainActor in Machines.shared.unpacked = fraction }
-                    }, nil) == 0
-                }.value
-                guard ok else { try? fm.removeItem(at: dest); throw message("The packed disk could not be unpacked (not enough space?).") }
-                if move { try? fm.removeItem(at: packed) }
-            }
-            if move { try? fm.removeItem(at: folder) }
-            mac.diskBytes = (try? fm.attributesOfItem(atPath: mac.disk.path)[.size] as? Int64) ?? 0
-            all.append(mac)
-            save()
-            HengeLog.log("machines", "imported \(mac.name) (ECID \(mac.ecid), \(mac.diskBytes >> 30) GB disk)")
+            try await bringIn(folder, move: move)
         } catch {
             lastError = error.localizedDescription
             HengeLog.log("machines", "import of \(folder.lastPathComponent) failed: \(error.localizedDescription)")
         }
-        importing = nil
+    }
+
+    private func bringIn(_ folder: URL, move: Bool) async throws {
+        let fm = FileManager.default
+        let data = try Data(contentsOf: folder.appendingPathComponent("machine.json"))
+        let info = try JSONDecoder().decode(MachineFile.self, from: data)
+        let missing = Self.required.filter { !fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        guard missing.isEmpty, Self.hasDisk(folder) else { throw message("The folder is missing \((missing + (Self.hasDisk(folder) ? [] : ["disk.img"])).joined(separator: ", ")).") }
+        var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
+                             ramMB: info.ramMB ?? 2048, diskBytes: 0)
+        importing = mac.name
+        let packed = folder.appendingPathComponent(Self.packedDisk), raw = folder.appendingPathComponent("disk.img")
+        let isPacked = fm.fileExists(atPath: packed.path)
+        let moving = move && !isPacked // the disk itself is only renamed
+        if !moving {
+            let source = isPacked ? packed.path : raw.path
+            let room = await Task.detached(priority: .userInitiated) { isPacked ? hv_sparse_room(source) : hv_sparse_room_raw(source) }.value
+            guard room > 0 else { throw message(L("This Mac's disk can't be read: the copy is damaged or was cut short.")) }
+            // The disk, and what macOS and iOS need to go on working once it is here.
+            let needed = Int64(room) + (6 << 30)
+            let free = (try? Self.inbox.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? 0
+            HengeLog.log("machines", "bringing in \(mac.name): its disk takes \(room >> 20) MB, \(free >> 20) MB free")
+            guard free <= 0 || free >= needed else {
+                throw message(L("There is not enough room: %@ needs about %@ free here, and there is %@.", mac.name, ByteText.string(needed), ByteText.string(free)))
+            }
+        }
+        let dest = mac.directory, target = mac.disk
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        excludeFromBackup()
+        do {
+            for name in Self.required { try fm.copyItem(at: folder.appendingPathComponent(name), to: dest.appendingPathComponent(name)) }
+            if moving {
+                try fm.moveItem(at: raw, to: target) // last, with nothing after it that can fail
+            } else {
+                let source = isPacked ? packed.path : raw.path, disk = target.path
+                let box = ProgressBox(report: { Machines.shared.brought = $0 }, weights: [1])
+                let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    let show: @convention(c) (UInt64, UInt64, UnsafeMutableRawPointer?) -> Void = { done, total, box in
+                        Unmanaged<ProgressBox>.fromOpaque(box!).takeUnretainedValue().at(Double(done) / Double(max(total, 1)))
+                    }
+                    return (isPacked ? hv_sparse_unpack : hv_sparse_copy)(source, disk, show, Unmanaged.passUnretained(box).toOpaque()) == 0
+                }.value
+                withExtendedLifetime(box) {}
+                guard ok else { throw message(L("The disk could not be brought in. Check the drive, its cable and the free space here, and try again.")) }
+            }
+        } catch {
+            try? fm.removeItem(at: dest)
+            throw error
+        }
+        mac.diskBytes = (try? fm.attributesOfItem(atPath: target.path)[.size] as? Int64) ?? 0
+        let asked = mac.ramMB
+        mac.ramMB = Device.fittingRAM(asked)
+        all.append(mac)
+        save()
+        if move { try? fm.removeItem(at: folder) }
+        if mac.ramMB != asked {
+            importNote = L("%@ had %lld GB of memory. Here it starts with %lld GB, which suits this device; change it in its settings.", mac.name, asked / 1024, mac.ramMB / 1024)
+        }
+        HengeLog.log("machines", "imported \(mac.name) (ECID \(mac.ecid), \(mac.diskBytes >> 30) GB disk, \(mac.ramMB) of \(asked) MB of memory)")
     }
 
     /// Makes a folder "Bring in a Mac" can read back (the same files tools/export_ios.sh writes),

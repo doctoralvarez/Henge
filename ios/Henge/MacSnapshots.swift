@@ -48,6 +48,20 @@ enum MacSnapshots {
         return snapshot
     }
 
+    /// What deleting it would free: the blocks no other file shares with it. Nil if the volume can't say.
+    static func room(_ id: UUID, of mac: URL) -> Int64? {
+        var sum: Int64 = 0
+        for file in files {
+            var want = attrlist()
+            want.bitmapcount = 5     // ATTR_BIT_MAP_COUNT
+            want.forkattr = 0x8      // ATTR_CMNEXT_PRIVATESIZE, with FSOPT_ATTR_CMN_EXTENDED below
+            var out = [UInt8](repeating: 0, count: 16) // its own length, then the size
+            guard getattrlist(folder(id, mac).appendingPathComponent(file).path, &want, &out, out.count, 0x20) == 0 else { return nil }
+            sum += out.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: Int64.self) }
+        }
+        return sum
+    }
+
     static func delete(_ id: UUID, of mac: URL) throws { try FileManager.default.removeItem(at: folder(id, mac)) }
 
     /// Puts the Mac's files back as they were. The snapshot stays. Both files change or neither does: once the marker is

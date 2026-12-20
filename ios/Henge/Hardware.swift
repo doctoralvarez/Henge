@@ -42,6 +42,11 @@ enum Device {
         return mb >= 14_000 ? 8 : mb >= 10_000 ? 6 : mb >= 7_000 ? 4 : mb >= 5_000 ? 3 : 2
     }
 
+    /// The memory for a Mac brought from another device: what it had, unless this one can't give that much.
+    static func fittingRAM(_ mb: Int) -> Int {
+        UInt64(mb) * 100 <= (ProcessInfo.processInfo.physicalMemory >> 20) * 85 ? mb : min(mb, suggestedRAMGB * 1024)
+    }
+
     /// The choices for a Mac's memory, in GB.
     static let memoryChoices = 1...16
 

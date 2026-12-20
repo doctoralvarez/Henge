@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(MacMonitor.noticesKey) private var notices = true
     @AppStorage(MacMonitor.activityKey) private var liveActivity = true
     @AppStorage(MacMonitor.buildKey) private var buildMode = false
+    @AppStorage(MacMonitor.coolKey) private var autoCool = true
     @AppStorage(HardwareKeys.switchKey) private var optionTab = true
     @AppStorage(UpdateCheck.key) private var updateCheck = true
     @ObservedObject private var updates = UpdateCheck.shared
@@ -149,9 +150,12 @@ struct SettingsView: View {
                 .listRowBackground(Desk.card)
                 Section("While a Mac runs") {
                     Toggle("Build mode", isOn: $buildMode)
+                    Toggle("Slow down when hot", isOn: $autoCool)
+                    Text("When the device is hot, the Mac's screen draws at 15 frames a second until it has cooled, and a Mac started then uses 3 CPUs at most. The CPUs of one that is already running stay as they are: macOS can't lose them safely.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Toggle("Live Activity", isOn: $liveActivity)
                     Toggle("Notifications", isOn: $notices)
-                    Text("Build mode shows the Mac's screen at 8 frames a second and has macOS draw at 30 Hz, for long work such as compiling. The Live Activity needs Henge installed with its app extensions. Notifications come when the Mac turns off, the device gets hot or Henge is short of memory, if Henge isn't in front. Applies the next time a Mac starts; build mode can also be changed from the session's controls.")
+                    Text("Build mode shows the Mac's screen at 8 frames a second and has macOS draw at 30 Hz, for long work such as compiling. The Live Activity needs Henge installed with its app extensions. Notifications come when the Mac turns off, the device gets hot or is almost full, or Henge is short of memory, if Henge isn't in front. Applies the next time a Mac starts; build mode can also be changed from the session's controls.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Desk.card)
@@ -189,6 +193,7 @@ struct SettingsView: View {
                 .listRowBackground(Desk.card)
                 Section("Log") {
                     ShareLink(item: HengeLog.logFileURL) { Label("Share henge.log", systemImage: "square.and.arrow.up") }
+                    NavigationLink("Crash reports") { CrashReportsView() }
                 }
                 .listRowBackground(Desk.card)
             }

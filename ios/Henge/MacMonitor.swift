@@ -23,9 +23,16 @@ final class MacMonitor: ObservableObject {
     private var lastUpdate = Date.distantPast
     private var warned: Set<String> = []
     private var ended = true
+    /// Drawing less until the device has cooled.
+    private var cooling = false
+    nonisolated static let coolKey = "henge.autoCool"
+    nonisolated static var coolsDown: Bool { UserDefaults.standard.object(forKey: coolKey) as? Bool ?? true }
+    /// How many CPUs a Mac starts with on a hot device, at most. A running one's can't be taken away.
+    nonisolated static let hotCPUs = 3
+    nonisolated static func isHot(_ heat: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) -> Bool { heat == .serious || heat == .critical }
 
     /// The Mac is on.
-    func begin(_ mac: VirtualMac, started: Date) {
+    func begin(_ mac: VirtualMac, started: Date, cpus: Int, ramMB: Int) {
         self.mac = mac
         self.started = started
         phase = .running
@@ -33,6 +40,8 @@ final class MacMonitor: ObservableObject {
         warned = []
         ended = false
         lastUpdate = .distantPast
+        cooling = false
+        CrashReports.sessionBegan(mac, cpus: cpus, ramMB: ramMB)
         applyBuildMode()
         MacHelper.shared.begin(mac)
         if Self.notices {
@@ -45,12 +54,18 @@ final class MacMonitor: ObservableObject {
     func tick(heat: ProcessInfo.ThermalState) {
         guard let mac, !ended else { return }
         let away = UIApplication.shared.applicationState == .background
-        let hot = heat == .serious || heat == .critical
+        let hot = Self.isHot(heat)
         let now: HengeActivityAttributes.ContentState.Phase = hot ? .hot : away ? .background : .running
         if hot {
             warn("heat", L("%@ is getting hot", Device.name), L("The Mac may slow down. Let it cool, or turn on build mode."))
         } else if heat == .nominal {
             warned.remove("heat")
+        }
+        let cool = Self.coolsDown && (hot || (cooling && heat != .nominal)) // until it is back to normal, not to and fro
+        if cool != cooling {
+            cooling = cool
+            HengeLog.log("monitor", cool ? "hot: the screen draws less" : "cool again: the screen draws as usual")
+            applyBuildMode()
         }
         let memory = henge_available_memory()
         BackgroundRest.shared.tick(away: away, memory: Int(memory))
@@ -65,7 +80,16 @@ final class MacMonitor: ObservableObject {
             let path = mac.disk.path
             Task {
                 free = await Task.detached(priority: .utility) { MacDiskSpace.freeBytes(path: path) }.value ?? free
-                if !ended { await push() }
+                let room = await Task.detached(priority: .utility) { () -> Int64 in
+                    (try? Machines.inbox.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+                }.value
+                guard !ended else { return }
+                if room > 0, room < 5 << 30 {
+                    warn("storage", L("%@ is almost full", Device.name), L("The Mac's disk needs room here to grow: with none left, macOS can fail or lose data. Free some, or shut the Mac down."))
+                } else if room > 8 << 30 {
+                    warned.remove("storage")
+                }
+                await push()
             }
         }
     }
@@ -74,6 +98,7 @@ final class MacMonitor: ObservableObject {
     func stopped(unexpected: Bool) {
         guard !ended else { return }
         ended = true
+        if unexpected { CrashReports.stopped(why: "The Mac stopped by itself: \(String(cString: henge_vm_exit_reason()))") } else { CrashReports.sessionEnded() }
         BackgroundRest.shared.end()
         MacHelper.shared.end()
         henge_vm_set_frame_cap(0)
@@ -97,7 +122,7 @@ final class MacMonitor: ObservableObject {
         Task { await push() }
     }
 
-    private func applyBuildMode() { henge_vm_set_frame_cap(Self.buildMode ? 8 : 0) }
+    private func applyBuildMode() { henge_vm_set_frame_cap(Self.buildMode ? 8 : cooling ? 15 : 0) }
 
     // MARK: Notifications
 

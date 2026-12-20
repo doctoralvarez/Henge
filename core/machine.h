@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "cpu.h"
 #include "jit_region.h"
@@ -102,6 +103,7 @@ typedef struct HvStats {
     uint64_t wfe_waits;       /* WFEs that waited on the monitored word in place */
     uint64_t kind_insns[16], kind_words[16]; /* --stats: inline words by instruction kind (HvInsnKind), as translated */
     uint64_t posted_kind[4];
+    uint64_t tlbi_waits; /* drops done from here that then waited for the other CPU to finish an access (HV_TLBI_WAIT) */
     uint64_t race_kind[3];    /* remote drops that raced: walk under way, cache fill under way, either during the drop */
     uint64_t race_other_page; /* HV_WALK_LOG: drops not counted as raced, the walks meanwhile being of other pages */  /* TLBIs other CPUs had to do themselves: a page or small range that raced, a big range, the rest (ASID, all) */
     uint64_t range_spared;    /* big user-range TLBIs that needed no cached targets dropped */
@@ -332,7 +334,7 @@ int hv_ic_ivau_drops(void);
 /* Settings that say how to translate or wait, to compare ways of doing it in one running guest
    ("knob NAME VALUE" in HV_INPUT_FILE; a new way starts from an empty code cache). Each starts
    from the environment variable named in hv_knob_names. */
-enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_COUNT };
+enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_TLBIWAIT, HV_K_COUNT };
 extern int hv_knob[HV_K_COUNT];
 int hv_knob_set(HvMachine *m, const char *name, int value);
 /* Debugging (HV_WATCH): which pages keep losing their translations. */
@@ -344,6 +346,88 @@ void hv_dma_written(HvMachine *m, uint64_t pa, uint64_t len);
 HvMmio *hv_mmio_lookup(HvMachine *m, uint64_t pa);
 /* Host pointer for `len` bytes of guest RAM at pa, or NULL. */
 void *hv_phys_ptr(HvMachine *m, uint64_t pa, uint64_t len);
+
+/* Copies between guest RAM (g) and the host. What a guest instruction reads or writes as one value must never be seen half
+   done by another CPU, and memcpy promises nothing of the kind (it may go byte by byte). So: 16 bytes as one LDP or STP,
+   which keeps each aligned 8 (and all 16, if aligned) whole, then 8, 4, 2 and 1 as one access each. An 8 that crosses a
+   16-byte line is two words, which are whole if it was a pair of them. */
+static inline void hv_guest_load(void *buf, const void *g, unsigned len) {
+#ifdef __aarch64__
+    uint8_t *b = (uint8_t *)buf;
+    const uint8_t *p = (const uint8_t *)g;
+    for (; len >= 16; len -= 16, p += 16, b += 16) {
+        uint64_t v[2];
+        __asm__ volatile("ldp %0, %1, [%2]" : "=r"(v[0]), "=r"(v[1]) : "r"(p) : "memory");
+        memcpy(b, v, 16);
+    }
+    if (len >= 8) {
+        uint64_t v;
+        if (((uintptr_t)p & 15) == 12) {
+            uint32_t w[2];
+            __asm__ volatile("ldp %w0, %w1, [%2]" : "=r"(w[0]), "=r"(w[1]) : "r"(p) : "memory");
+            memcpy(&v, w, 8);
+        } else {
+            __asm__ volatile("ldr %0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        }
+        memcpy(b, &v, 8);
+        len -= 8, p += 8, b += 8;
+    }
+    if (len >= 4) {
+        uint32_t v;
+        __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        memcpy(b, &v, 4);
+        len -= 4, p += 4, b += 4;
+    }
+    if (len >= 2) {
+        uint32_t v;
+        __asm__ volatile("ldrh %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        memcpy(b, &v, 2);
+        len -= 2, p += 2, b += 2;
+    }
+    if (len) *b = *(const volatile uint8_t *)p;
+#else
+    memcpy(buf, g, len);
+#endif
+}
+
+static inline void hv_guest_store(void *g, const void *buf, unsigned len) {
+#ifdef __aarch64__
+    const uint8_t *b = (const uint8_t *)buf;
+    uint8_t *p = (uint8_t *)g;
+    for (; len >= 16; len -= 16, p += 16, b += 16) {
+        uint64_t v[2];
+        memcpy(v, b, 16);
+        __asm__ volatile("stp %0, %1, [%2]" : : "r"(v[0]), "r"(v[1]), "r"(p) : "memory");
+    }
+    if (len >= 8) {
+        if (((uintptr_t)p & 15) == 12) {
+            uint32_t w[2];
+            memcpy(w, b, 8);
+            __asm__ volatile("stp %w0, %w1, [%2]" : : "r"(w[0]), "r"(w[1]), "r"(p) : "memory");
+        } else {
+            uint64_t v;
+            memcpy(&v, b, 8);
+            __asm__ volatile("str %0, [%1]" : : "r"(v), "r"(p) : "memory");
+        }
+        len -= 8, p += 8, b += 8;
+    }
+    if (len >= 4) {
+        uint32_t v;
+        memcpy(&v, b, 4);
+        __asm__ volatile("str %w0, [%1]" : : "r"(v), "r"(p) : "memory");
+        len -= 4, p += 4, b += 4;
+    }
+    if (len >= 2) {
+        uint16_t v;
+        memcpy(&v, b, 2);
+        __asm__ volatile("strh %w0, [%1]" : : "r"((uint32_t)v), "r"(p) : "memory");
+        len -= 2, p += 2, b += 2;
+    }
+    if (len) *(volatile uint8_t *)p = *b;
+#else
+    memcpy(g, buf, len);
+#endif
+}
 
 /* Physical accesses from C (page-table walks, devices doing DMA, slow paths). */
 int hv_phys_read(HvMachine *m, uint64_t pa, void *buf, unsigned len);

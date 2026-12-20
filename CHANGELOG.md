@@ -4,6 +4,23 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.5 (117)
+
+- Memory with several CPUs, which can end in a macOS kernel panic:
+  - When macOS takes a page away from a program (a TLBI), Henge now waits for any other CPU that may be in the middle of an
+    access to it. Before, if iOS paused that CPU right there, its store landed in the page later, when it was already
+    something else's. `HV_TLBI_WAIT=0` in henge-env.txt goes back to the old way, to measure what it costs.
+  - Accesses that take the engine's slow path are whole in every size and keep the order that atomic, acquire and release
+    instructions ask for.
+  - `make test-mp` runs several CPUs at once and finds these in 0.6.4. Builds run it.
+- Bringing in a Mac: checks the free space first, shows how far it is, doesn't freeze the app meanwhile, and leaves nothing
+  behind if it is cut short. The folder it comes from stays whole until it is done. A Mac with more memory than the device
+  can give starts with what suits it.
+- Crash reports (Settings, Log): the log is kept when macOS panics, the Mac stops by itself or Henge is closed with it on.
+- Snapshots show what deleting each would free.
+- Slow down when hot (Settings): 15 frames a second until the device has cooled, and 3 CPUs at most for a Mac started then.
+- A warning when the device is almost full while a Mac runs.
+
 ## 0.6.4 (116)
 
 - While a Mac is set to update macOS it starts with 3 CPUs at most, and with its usual number again after it is shut down.

@@ -1,6 +1,7 @@
 #include "hvsparse.h"
 
 #include <compression.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -351,6 +352,77 @@ int hv_sparse_unpack(const char *src, const char *dst, void (*progress)(uint64_t
         if (rec[1] > CHUNK || rec[0] + rec[1] > size) goto done;
         if (read_all(in, buf, rec[1]) || pwrite(out, buf, rec[1], (off_t)rec[0]) != (ssize_t)rec[1]) goto done;
         if (progress) progress(rec[0] + rec[1], size, opaque);
+    }
+    rc = fsync(out);
+done:
+    free(buf);
+    if (in >= 0) close(in);
+    if (out >= 0 && close(out) != 0) rc = -1;
+    return rc;
+}
+
+uint64_t hv_sparse_room(const char *packed) {
+    int in = open(packed, O_RDONLY);
+    struct stat st;
+    char magic[8];
+    uint64_t size, room = 0;
+    if (in < 0 || fstat(in, &st) != 0 || read_all(in, magic, 8) || read_all(in, &size, 8)) goto bad;
+    int small = !memcmp(magic, "HVSPARS2", 8);
+    if (!small && memcmp(magic, "HVSPARSE", 8)) goto bad;
+    for (uint64_t at = 16;;) {
+        uint64_t raw, stored, head;
+        if (small) {
+            struct piece p;
+            if (pread(in, &p, sizeof p, (off_t)at) != (ssize_t)sizeof p) goto bad;
+            raw = p.raw, stored = p.stored, head = sizeof p;
+        } else {
+            uint64_t rec[2];
+            if (pread(in, rec, 16, (off_t)at) != 16) goto bad;
+            raw = stored = rec[1], head = 16;
+        }
+        if (!raw) break;
+        if (raw > CHUNK || stored > raw) goto bad;
+        room += raw;
+        at += head + stored;
+        if (at > (uint64_t)st.st_size) goto bad;
+    }
+    close(in);
+    return room;
+bad:
+    if (in >= 0) close(in);
+    return 0;
+}
+
+uint64_t hv_sparse_room_raw(const char *src) {
+    struct stat st;
+    if (stat(src, &st) != 0) return 0;
+    uint64_t taken = (uint64_t)st.st_blocks * 512;
+    return taken && taken < (uint64_t)st.st_size ? taken : (uint64_t)st.st_size;
+}
+
+int hv_sparse_copy(const char *src, const char *dst, void (*progress)(uint64_t, uint64_t, void *), void *opaque) {
+    int in = open(src, O_RDONLY), out = -1, rc = -1;
+    struct stat st;
+    uint8_t *buf = malloc(CHUNK);
+    if (in < 0 || fstat(in, &st) != 0 || !buf) goto done;
+    out = open_output(dst, &st);
+    if (out < 0 || ftruncate(out, st.st_size) != 0) goto done;
+#ifdef F_NOCACHE
+    fcntl(in, F_NOCACHE, 1);
+#endif
+    const size_t part = 256u << 10; /* zeros are looked for in pieces this big */
+    for (off_t at = 0; at < st.st_size;) {
+        off_t data = lseek(in, at, SEEK_DATA);
+        if (data < 0 && errno == ENXIO) break; /* only a hole is left */
+        if (data > at) at = data;              /* a volume without holes says nothing: then all of it is read */
+        size_t n = (size_t)(st.st_size - at < (off_t)CHUNK ? st.st_size - at : (off_t)CHUNK);
+        if (pread(in, buf, n, at) != (ssize_t)n) goto done;
+        for (size_t o = 0; o < n; o += part) {
+            size_t k = n - o < part ? n - o : part;
+            if (!all_zero(buf + o, k) && pwrite(out, buf + o, k, at + (off_t)o) != (ssize_t)k) goto done;
+        }
+        at += (off_t)n;
+        if (progress) progress((uint64_t)at, (uint64_t)st.st_size, opaque);
     }
     rc = fsync(out);
 done:

@@ -48,6 +48,18 @@ import Foundation
         precondition(!fm.fileExists(atPath: half.path) && MacSnapshots.all(of: mac).count == 2)
         try MacSnapshots.delete(first.id, of: mac)
         precondition(MacSnapshots.all(of: mac).map(\.id) == [second.id])
+
+        // What a snapshot holds by itself: next to nothing at first, then what the Mac's disk no longer has.
+        let big = 16 << 20
+        var noise = Data(count: big)
+        for i in stride(from: 0, to: big, by: 64) { noise[i] = UInt8(truncatingIfNeeded: i &* 2654435761 >> 13) }
+        try noise.write(to: disk)
+        let held = try MacSnapshots.take(of: mac, name: "held"), before = MacSnapshots.room(held.id, of: mac)
+        let w = try FileHandle(forWritingTo: disk)
+        try w.write(contentsOf: Data(repeating: 7, count: big / 2)); try w.synchronize(); try w.close()
+        let after = MacSnapshots.room(held.id, of: mac)
+        print("a snapshot's own room: \(before ?? -1), then \(after ?? -1) of \(big / 2) bytes")
+        precondition((before ?? .max) < 1 << 20 && (after ?? 0) >= Int64(big / 2) - (1 << 20))
         print("snapshots ok")
     }
 }
