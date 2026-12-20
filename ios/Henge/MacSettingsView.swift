@@ -250,6 +250,9 @@ struct MacSettingsView: View {
                 .padding(17)
                 .deskCard()
 
+                DeskHeading("Snapshots")
+                MacSnapshotsCard(mac: $mac)
+
                 DeskHeading("Backup")
                 backup
 
@@ -305,7 +308,9 @@ struct MacSettingsView: View {
                 Text(lastBackup?.formatted(date: .abbreviated, time: .shortened) ?? L("Never")).font(.system(size: 16)).foregroundStyle(Desk.dim)
             }
             Button("Back Up Now") {
-                if let folder = Backups.folder { backUp(to: folder) } else { pickingBackup = true }
+                if let folder = Backups.folder { backUp(to: folder) }
+                else if Backups.chosen { note = L("Connect the drive you chose, or choose another place.") }
+                else { pickingBackup = true }
             }
             .buttonStyle(DeskButtonStyle())
             .disabled(machines.busy)
@@ -314,7 +319,7 @@ struct MacSettingsView: View {
                 .disabled(machines.busy)
             Toggle("Remind me after a week", isOn: $remind).font(.system(size: 16))
             if let note { Text(note).font(.system(size: 13)).foregroundStyle(Desk.text) }
-            Text("A whole copy of this Mac in the place you choose, such as a USB-C drive (APFS or exFAT). It is read back and compared, and the last two are kept. To use one, bring it in from the + button. With the Mac shut down.")
+            Text("A whole copy of this Mac in the place you choose, such as a USB-C drive (APFS or exFAT). It is compressed as far as it goes, then read back and compared, and the last two are kept. To use one, bring it in from the + button, with Henge 0.6.0 or newer. With the Mac shut down.")
                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
         }
         .padding(17)
@@ -344,7 +349,11 @@ struct MacSettingsView: View {
         VStack(spacing: 14) {
             Text(text).font(.system(size: 17, weight: .semibold))
             DeskBar(fraction: machines.worked).frame(maxWidth: 320)
-            Text("Keep Henge open and in front until it is done.").font(.system(size: 14)).foregroundStyle(Desk.dim)
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                if let left = machines.workLeft { Text(left).font(.system(size: 14)).foregroundStyle(Desk.dim) }
+            }
+            Text(machines.canLeave ? "You can use other apps meanwhile. Don't close Henge or disconnect the drive." : "Keep Henge open and in front until it is done.")
+                .font(.system(size: 14)).foregroundStyle(Desk.dim).multilineTextAlignment(.center)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

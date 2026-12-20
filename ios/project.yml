@@ -71,6 +71,7 @@ targets:
           # The installer (tools/build_ios_restore.sh): libirecovery, usbmuxd, idevicerestore and their libraries.
           - "-lhengerestore"
           - "-lz"
+          - "-lcompression"
           - "-lslirp"
           - "-lglib-2.0"
           - "-lintl"

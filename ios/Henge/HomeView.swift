@@ -32,12 +32,7 @@ struct HomeView: View {
                     notices
                     if let mac {
                         if Backups.isDue(mac), !machines.busy {
-                            NavigationLink(value: mac) {
-                                NoticeRow(symbol: "externaldrive.badge.timemachine",
-                                          text: Backups.last(for: mac.id) == nil ? L("%@ has no backup.", mac.name) : L("%@'s last backup is over a week old.", mac.name),
-                                          trailing: L("Back Up"))
-                            }
-                            .buttonStyle(.plain)
+                            BackupNowRow(mac: mac)
                         }
                         MacHero(mac: mac, jitReady: jitReady, start: { running = mac }, turnOnJIT: { jit.enable() },
                                 jitNote: jitReady ? nil : (JITBootstrap.lastFailure ?? jit.automaticDescription))
@@ -109,6 +104,11 @@ struct HomeView: View {
         if let name = machines.importing {
             NoticeRow(symbol: "square.and.arrow.down.fill",
                       text: machines.unpacked > 0 ? L("Unpacking %@'s disk… %.0f%%", name, machines.unpacked * 100) : L("Bringing in %@…", name))
+        }
+        if let text = machines.working {
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                NoticeRow(symbol: "externaldrive.fill", text: text, trailing: [String(format: "%.0f%%", machines.worked * 100), machines.workLeft].compactMap { $0 }.joined(separator: " · "))
+            }
         }
         if let error = machines.lastError {
             NoticeRow(symbol: "exclamationmark.triangle.fill", text: error, tint: Desk.bad)

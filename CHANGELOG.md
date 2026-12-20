@@ -4,6 +4,14 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.0 (112)
+
+- Snapshots, in a Mac's settings: the Mac as it is at one moment, made at once and taking room only for what changes after.
+  Going back keeps the Mac as it was in a snapshot too.
+- Backups are compressed as far as iOS can (LZMA, on all processors), checked piece by piece, and go on while another app
+  is in front. One tap does it once a place is chosen, also from Home. Older backups can still be brought in; the new ones
+  need this version or a newer one.
+
 ## 0.5.0 (111)
 
 - Shut Down macOS goes through the helper inside the Mac, which asks macOS as the Apple menu does: no window to wait for.

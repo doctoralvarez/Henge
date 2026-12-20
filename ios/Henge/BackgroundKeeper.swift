@@ -94,6 +94,14 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
         InstantResume.queue.async { Self.setAway(false) } // runs it on too, if it was resting
     }
 
+    /// Keeps Henge awake for a long job with no Mac running, in the same way.
+    func hold() { play() }
+    func letGo() {
+        guard observers.isEmpty else { return } // a session needs it
+        player?.stop()
+        player = nil
+    }
+
     /// The Mac was saved and paused in the background: nothing keeps Henge awake any more.
     func rest() {
         guard away else { return }

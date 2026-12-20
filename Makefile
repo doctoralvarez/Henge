@@ -107,7 +107,13 @@ $(B)/test_pvg_lifecycle: tests/test_pvg_lifecycle.m $(ENGINE) $(DEV)
 	$(CC) $(CFLAGS) -fobjc-arc $^ $(METAL_LIBS) -o $@
 
 $(B)/hvsparse: tools/hvsparse_main.c host/hvsparse.c host/hvsparse.h | $(B)
-	$(CC) $(CFLAGS) tools/hvsparse_main.c host/hvsparse.c -o $@
+	$(CC) $(CFLAGS) tools/hvsparse_main.c host/hvsparse.c -lcompression -o $@
+
+$(B)/test_hvsparse: tests/test_hvsparse.c host/hvsparse.c host/hvsparse.h | $(B)
+	$(CC) $(CFLAGS) tests/test_hvsparse.c host/hvsparse.c -lcompression -o $@
+
+test-hvsparse: $(B)/test_hvsparse
+	$(B)/test_hvsparse
 
 # Block-level tests: test_X.c plus X_programs.S, run natively and through the JIT.
 $(B)/test_devices: tests/test_devices.c tests/devices_programs.S tests/harness.S tests/harness.h $(ENGINE) $(DEV)
@@ -301,6 +307,12 @@ test-power-button: $(B)/test_power_button
 # Which disk sizes a Mac is offered, and when growing is refused.
 $(B)/test_disk_growth: ios/Henge/DiskGrowth.swift tests/test_disk_growth.swift | $(B)
 	xcrun --sdk macosx swiftc $^ -o $@
+
+$(B)/test_mac_snapshots: ios/Henge/MacSnapshots.swift tests/test_mac_snapshots.swift | $(B)
+	xcrun --sdk macosx swiftc -parse-as-library $^ -o $@
+
+test-mac-snapshots: $(B)/test_mac_snapshots
+	$(B)/test_mac_snapshots
 
 test-disk-growth: $(B)/test_disk_growth
 	$(B)/test_disk_growth

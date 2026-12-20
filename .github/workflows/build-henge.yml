@@ -85,7 +85,7 @@ jobs:
       - name: Test the clipboard
         working-directory: Henge
         run: |
-          make test-share-clipboard test-power-button
+          make test-share-clipboard test-power-button test-hvsparse test-mac-snapshots
           python3 tools/check_strings.py
 
       - name: Check out Husk

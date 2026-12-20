@@ -6,14 +6,19 @@
 /* A disk image with its holes left out, for moving one to an iPhone: Finder's
    file sharing copies every byte of a sparse file, holes included.
      "HVSPARSE" magic, u64 logical size, then records {u64 offset, u64 length, data}
-     until a record with length 0. Little-endian. */
+     until a record with length 0. Little-endian.
+   A backup is the same with each piece compressed ("HVSPARS2", records of struct
+   piece in hvsparse.c): as LZMA, the smallest of what iOS and macOS have built in,
+   or as it is where that isn't smaller. Pieces are done on all processors. */
 
 /* Pack src (a sparse raw image) into dst. Returns 0 or -1. */
 int hv_sparse_pack(const char *src, const char *dst);
 /* The same; progress(position, size, opaque) may be NULL. */
-/* Reads a packed file back and compares it with the disk it was made from. 0 if it is whole and the same. */
+/* Reads a packed file of either kind back and compares it with the disk it was made from. 0 if it is whole and the same. */
 int hv_sparse_verify(const char *src, const char *packed, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
 int hv_sparse_pack_progress(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
+/* As hv_sparse_pack_progress, compressed. progress is of the data, not of the disk's size. */
+int hv_sparse_pack_small(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
 /* Both: unpack into a sparse file. progress(done, total, opaque) may be NULL. Returns 0 or -1. */
 int hv_sparse_unpack(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total, void *opaque), void *opaque);
 
