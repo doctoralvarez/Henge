@@ -13,6 +13,7 @@ Every change keeps its original author in the git history.
   tests, resolving packages and more, with what it is at (compiling so many files, linking, signing), the job's step, the
   time it has taken and, from the second time on, an estimate of its progress from how long the same one took last time.
   The helper inside the Mac reads this from its processes and the runners' logs, and updates itself.
+- A test of bringing in a Mac no longer fails on Macs whose volume allocates more for a copy written in pieces.
 
 ## 0.6.5 (117)
 
