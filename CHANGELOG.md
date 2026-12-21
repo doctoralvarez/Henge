@@ -4,6 +4,16 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.6 (118)
+
+- Mac tools shows the device's temperature level below the runners (iOS gives four levels, not degrees), since when, and
+  what to do at each one.
+- Xcode, in Mac tools, starts with what it is doing now: one row for each runner and one for each other build or upload
+  (from Xcode itself, Terminal or a script). Build, archive, export, upload to App Store Connect, validating, notarizing,
+  tests, resolving packages and more, with what it is at (compiling so many files, linking, signing), the job's step, the
+  time it has taken and, from the second time on, an estimate of its progress from how long the same one took last time.
+  The helper inside the Mac reads this from its processes and the runners' logs, and updates itself.
+
 ## 0.6.5 (117)
 
 - Memory with several CPUs, which can end in a macOS kernel panic:

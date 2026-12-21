@@ -13,7 +13,24 @@ final class MacHelper: ObservableObject {
         var job: String?
         var step: String?
         var result: String?
+        /// Steps the job has started so far, and how long it and the step it is at have been going.
+        var steps: Int?
+        var jobSeconds: Int?
+        var stepSeconds: Int?
         var id: String { name }
+    }
+
+    /// Something Xcode or its tools are doing: a build, an archive, an upload.
+    struct Work: Codable, Equatable {
+        var phase: String
+        var from: String       // "runner", "xcode" or "other"
+        var runner: String?
+        var target: String?
+        var seconds: Int
+        var activity: String?  // compiling, linking, signing, resources
+        var files: Int?
+        /// For remembering how long it took, to estimate the next time.
+        var key: String { [from, runner ?? "", phase, target ?? ""].joined(separator: "|") }
     }
 
     private struct Report: Codable {
@@ -21,6 +38,7 @@ final class MacHelper: ObservableObject {
         var kind: String
         var cpu: Int?
         var runners: [Runner]?
+        var work: [Work]?
         var spotlight: String?
         var state: String?
         var code: Int?
@@ -41,6 +59,10 @@ final class MacHelper: ObservableObject {
     ].map { Leftover(id: $0.0, title: $0.1, note: $0.2) }
 
     @Published private(set) var runners: [Runner] = []
+    @Published private(set) var work: [Work] = []
+    /// The device's temperature level, and since when.
+    @Published private(set) var heat = ProcessInfo.processInfo.thermalState
+    @Published private(set) var heatSince = Date()
     @Published private(set) var cpu: Int?
     @Published private(set) var spotlight: String?
     @Published private(set) var sizes: [String: Int64]?
@@ -78,6 +100,7 @@ final class MacHelper: ObservableObject {
         self.mac = mac
         beganAt = Date()
         runners = []
+        work = []
         cpu = nil
         spotlight = nil
         sizes = nil
@@ -91,6 +114,7 @@ final class MacHelper: ObservableObject {
     func end() {
         mac = nil
         runners = []
+        work = []
         reachable = false
         cleaning = false
     }
@@ -140,6 +164,11 @@ final class MacHelper: ObservableObject {
 
     /// Once a second while the Mac runs.
     func tick(away: Bool) {
+        let nowHeat = ProcessInfo.processInfo.thermalState
+        if nowHeat != heat {
+            heat = nowHeat
+            heatSince = Date()
+        }
         let seen = henge_share_ask_seen(), now = seen >= 0 && seen < 40
         if reachable != now {
             reachable = now
@@ -169,7 +198,13 @@ final class MacHelper: ObservableObject {
             for runner in new where !runner.busy {
                 if let before = runners.first(where: { $0.name == runner.name }), before.busy { finished(before, result: runner.result) }
             }
+            for runner in runners where runner.busy && !(new.first { $0.name == runner.name }?.busy ?? false) {
+                Self.remember(job: runner)
+            }
             if new != runners { runners = new }
+            let doing = report.work ?? []
+            for old in work where !doing.contains(where: { $0.key == old.key }) { Self.remember(old) }
+            if doing != work { work = doing }
             if let state = report.spotlight { spotlightIs(state) }
         case "shutdown":
             shutdown = report.state == "asked" ? .asked : report.state == "consent" ? .consent : .failed
@@ -182,6 +217,37 @@ final class MacHelper: ObservableObject {
         default: break
         }
     }
+
+    // MARK: How long things took
+
+    private static let tookKey = "henge.helper.took"
+    private static let stepsKey = "henge.helper.steps"
+
+    private static func remember(_ done: Work) {
+        guard done.seconds >= 20 else { return } // a quick look, not a build
+        save(tookKey, done.key, done.seconds)
+    }
+
+    private static func remember(job runner: Runner) {
+        guard let job = runner.job, let seconds = runner.jobSeconds, seconds >= 60 else { return }
+        save(tookKey, "job|\(runner.name)|\(job)", seconds)
+        if let steps = runner.steps, steps > 0 { save(stepsKey, "job|\(runner.name)|\(job)", steps) }
+    }
+
+    private static func save(_ key: String, _ name: String, _ value: Int) {
+        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: Int] ?? [:]
+        all[name] = value
+        if all.count > 200 { all = Dictionary(uniqueKeysWithValues: all.shuffled().prefix(150).map { ($0.key, $0.value) }) }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// How long the same job or work took last time, and the steps the job had; nil the first time.
+    static func lastTime(job runner: Runner) -> (seconds: Int, steps: Int?)? {
+        guard let job = runner.job, let took = (UserDefaults.standard.dictionary(forKey: tookKey) as? [String: Int])?["job|\(runner.name)|\(job)"] else { return nil }
+        return (took, (UserDefaults.standard.dictionary(forKey: stepsKey) as? [String: Int])?["job|\(runner.name)|\(job)"])
+    }
+
+    static func lastTime(_ work: Work) -> Int? { (UserDefaults.standard.dictionary(forKey: tookKey) as? [String: Int])?[work.key] }
 
     // MARK: Runners
 
@@ -273,6 +339,7 @@ struct MacToolsView: View {
             List {
                 if helper.reachable {
                     runnersSection
+                    temperatureSection
                     xcodeSection
                     spotlightSection
                 } else if helper.starting {
@@ -288,6 +355,7 @@ struct MacToolsView: View {
                         Text("These need the newest helper on the Mac. Open Terminal there, tap this, then press Return. It is the same command as in Details, Sharing.")
                     }
                 }
+                if !helper.reachable { temperatureSection }
             }
             .navigationTitle("Mac tools")
             .navigationBarTitleDisplayMode(.inline)
@@ -334,8 +402,145 @@ struct MacToolsView: View {
         }
     }
 
+    // MARK: Temperature
+
+    private var temperatureSection: some View {
+        let (title, color, advice) = Self.heatText(helper.heat)
+        return Section {
+            HStack {
+                Circle().fill(color).frame(width: 9, height: 9)
+                Text(title)
+                Spacer()
+                Text(L("since %@", helper.heatSince.formatted(date: .omitted, time: .shortened))).foregroundStyle(.secondary)
+            }
+            Text(advice).font(.footnote)
+            if MacMonitor.isHot(helper.heat) {
+                Text(MacMonitor.coolsDown
+                     ? L("Henge is drawing less meanwhile (Slow down when hot, in Settings).")
+                     : L("Slow down when hot is off in Settings: turning it on has Henge draw less until it cools."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if UIDevice.current.batteryState == .charging {
+                    Text(L("It is charging, which adds heat. A slower charger, or unplugging until it cools, helps."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("\(Device.name) temperature")
+        } footer: {
+            Text("iOS tells apps only how hot the device is, in four levels, not degrees. It lowers the processors' speed by itself as it gets hotter, so builds take longer before anything else happens.")
+        }
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true }
+    }
+
+    private static func heatText(_ heat: ProcessInfo.ThermalState) -> (String, Color, String) {
+        switch heat {
+        case .nominal:
+            return (L("Normal"), .green, L("Nothing to do."))
+        case .fair:
+            return (L("Warm"), .yellow, L("Usual during a long build. Keep it out of the sun and off cushions or blankets; a thick case keeps the heat in."))
+        case .serious:
+            return (L("Hot"), .orange, L("iOS is slowing the processors: builds take longer. Turn on build mode, let a running job finish without starting another, and give it air or a cooler place. With Slow down when hot on, the next Mac you start uses 3 CPUs at most."))
+        case .critical:
+            return (L("Too hot"), .red, L("iOS may close Henge, which turns the Mac off at once without saving. Save your work and choose Shut Down macOS or Suspend, and let it cool before going on."))
+        @unknown default:
+            return (L("Unknown"), .gray, "")
+        }
+    }
+
+    // MARK: Xcode
+
+    /// One row for each runner, and one for each other thing Xcode is doing.
+    @ViewBuilder private var xcodeNow: some View {
+        ForEach(helper.runners) { runner in
+            let mine = helper.work.filter { $0.runner == runner.name }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(runner.name).fontWeight(.medium)
+                    Spacer()
+                    if runner.busy, let seconds = runner.jobSeconds { Text(Self.duration(seconds)).foregroundStyle(.secondary) }
+                }
+                if !runner.busy {
+                    Text("Waiting for work").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text(mine.isEmpty ? L("Not using Xcode now") : mine.map(Self.describe).joined(separator: "; ")).font(.footnote)
+                    let last = MacHelper.lastTime(job: runner)
+                    if let steps = runner.steps, steps > 0 {
+                        let total = last?.steps.map { max($0, steps) }
+                        let count = total.map { L("Step %lld of %lld", steps, $0) } ?? L("Step %lld", steps)
+                        Text([count, runner.step].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    progress(seconds: runner.jobSeconds, last: last?.seconds)
+                }
+            }
+        }
+        ForEach(Array(helper.work.filter { $0.from != "runner" || $0.runner == nil }.enumerated()), id: \.offset) { _, one in
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(one.from == "xcode" ? L("Xcode") : one.from == "runner" ? L("A runner") : L("Terminal or a script")).fontWeight(.medium)
+                    Spacer()
+                    Text(Self.duration(one.seconds)).foregroundStyle(.secondary)
+                }
+                Text(Self.describe(one)).font(.footnote)
+                progress(seconds: one.seconds, last: MacHelper.lastTime(one))
+            }
+        }
+        if helper.runners.isEmpty && helper.work.isEmpty {
+            Text("Xcode isn't building or sending anything.").foregroundStyle(.secondary)
+        }
+    }
+
+    /// An estimate from how long the same thing took last time: honest about being one.
+    @ViewBuilder private func progress(seconds: Int?, last: Int?) -> some View {
+        if let seconds, let last, last > 0 {
+            let part = min(Double(seconds) / Double(last), 0.99)
+            ProgressView(value: part)
+            Text(seconds < last
+                 ? L("About %lld%%: last time it took %@", Int(part * 100), Self.duration(last))
+                 : L("Taking longer than last time (%@)", Self.duration(last)))
+                .font(.caption).foregroundStyle(.secondary)
+        } else if seconds != nil {
+            ProgressView().progressViewStyle(.linear)
+            Text("No estimate yet: the next time it runs, its progress shows here.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private static func describe(_ work: MacHelper.Work) -> String {
+        let phase: String
+        switch work.phase {
+        case "build": phase = L("Build")
+        case "archive": phase = L("Archive")
+        case "export": phase = L("Exporting the archive")
+        case "upload": phase = L("Uploading to App Store Connect")
+        case "validate": phase = L("Validating with App Store Connect")
+        case "notarize": phase = L("Notarizing")
+        case "test": phase = L("Testing")
+        case "analyze": phase = L("Analyzing")
+        case "clean": phase = L("Cleaning")
+        case "docbuild": phase = L("Building documentation")
+        case "packages": phase = L("Resolving packages")
+        case "project": phase = L("Generating the project")
+        case "swiftpm": phase = L("Swift package build")
+        case "make": phase = L("Compiling outside Xcode")
+        default: phase = work.phase
+        }
+        var parts = [work.target.map { "\(phase) · \($0)" } ?? phase]
+        switch work.activity {
+        case "compiling": parts.append(L("compiling %lld files at once", work.files ?? 1))
+        case "linking": parts.append(L("linking"))
+        case "signing": parts.append(L("signing"))
+        case "resources": parts.append(L("compiling assets"))
+        default: break
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func duration(_ seconds: Int) -> String {
+        seconds < 60 ? L("%lld s", seconds) : seconds < 3600 ? L("%lld min", seconds / 60) : L("%lld h %lld min", seconds / 3600, seconds % 3600 / 60)
+    }
+
     private var xcodeSection: some View {
         Section {
+            xcodeNow
             if helper.cleaning {
                 HStack { ProgressView(); Text("Deleting… this can take minutes.") }
             } else if let sizes = helper.sizes {
@@ -365,7 +570,7 @@ struct MacToolsView: View {
         } header: {
             Text("Xcode")
         } footer: {
-            Text("Archives and your projects are never touched. This makes room inside the Mac; to have it back on this device too, shut the Mac down and use Give Back Free Space in its settings.")
+            Text("Now: looked at every 10 seconds, one row for each runner and for each other build or upload. The percentage is an estimate from how long the same job took the last time. Below: archives and your projects are never touched. This makes room inside the Mac; to have it back on this device too, shut the Mac down and use Give Back Free Space in its settings.")
         }
     }
 

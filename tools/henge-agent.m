@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -294,6 +295,248 @@ static NSString *newestLog(NSString *root, NSString *prefix) {
     return newest ? [folder stringByAppendingPathComponent:newest] : nil;
 }
 
+// What a job's Worker log says so far: how many steps it has started, and when the last one did. Read on from where the
+// last look stopped, since the log of a long build grows to megabytes.
+static NSMutableDictionary<NSString *, NSDictionary *> *stepCounts;
+
+static NSDictionary *stepsSoFar(NSString *log) {
+    if (!stepCounts) stepCounts = [NSMutableDictionary dictionary];
+    NSDictionary *was = stepCounts[log];
+    unsigned long long offset = [was[@"offset"] unsignedLongLongValue];
+    int steps = [was[@"steps"] intValue];
+    double start = [was[@"start"] doubleValue];
+    NSString *step = was[@"step"];
+    NSFileHandle *file = [NSFileHandle fileHandleForReadingAtPath:log];
+    unsigned long long end = 0;
+    if (!file || ![file seekToEndReturningOffset:&end error:NULL]) return was;
+    if (end < offset) offset = 0, steps = 0, start = 0, step = nil; // a new log by the same name
+    [file seekToOffset:offset error:NULL];
+    NSData *data = [file readDataUpToLength:(NSUInteger)MIN(end - offset, 64ull << 20) error:NULL];
+    [file closeAndReturnError:NULL];
+    // Only up to the last whole line: the rest is read next time.
+    const char *bytes = data.bytes;
+    NSUInteger whole = data.length;
+    while (whole && bytes[whole - 1] != '\n') whole--;
+    NSString *text = [[NSString alloc] initWithBytes:bytes length:whole encoding:NSUTF8StringEncoding]
+        ?: [[NSString alloc] initWithBytes:bytes length:whole encoding:NSISOLatin1StringEncoding];
+    if (text.length) {
+        NSRegularExpression *find = [NSRegularExpression
+            regularExpressionWithPattern:@"^(?:\\[(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)Z[^\\]\n]*\\] )?.*Processing step: DisplayName='([^'\n]+)'"
+                                 options:NSRegularExpressionAnchorsMatchLines error:NULL];
+        NSDateFormatter *utc = [NSDateFormatter new];
+        utc.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        utc.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+        utc.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        for (NSTextCheckingResult *one in [find matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+            steps++;
+            step = [text substringWithRange:[one rangeAtIndex:2]];
+            NSRange stamp = [one rangeAtIndex:1];
+            start = stamp.location != NSNotFound ? [utc dateFromString:[text substringWithRange:stamp]].timeIntervalSince1970 : NSDate.date.timeIntervalSince1970;
+        }
+    }
+    NSMutableDictionary *now = [@{@"offset" : @(offset + whole), @"steps" : @(steps), @"start" : @(start)} mutableCopy];
+    if (step) now[@"step"] = step;
+    stepCounts[log] = now;
+    return now;
+}
+
+// ---- what Xcode and its tools are doing ----
+
+typedef struct {
+    pid_t pid, ppid;
+    double start;
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+} Proc;
+
+static NSArray<NSString *> *argumentsOf(pid_t pid) {
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 || size < sizeof(int)) return @[];
+    NSMutableData *buffer = [NSMutableData dataWithLength:size];
+    if (sysctl(mib, 3, buffer.mutableBytes, &size, NULL, 0) != 0) return @[];
+    const char *p = buffer.bytes, *end = p + size;
+    int argc = 0;
+    memcpy(&argc, p, sizeof argc);
+    p += sizeof argc;
+    p += strnlen(p, (size_t)(end - p)); // the executable's path, then padding
+    while (p < end && !*p) p++;
+    NSMutableArray *all = [NSMutableArray array];
+    for (int i = 0; i < argc && p < end; i++) {
+        size_t n = strnlen(p, (size_t)(end - p));
+        [all addObject:[[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""];
+        p += n + 1;
+    }
+    return all;
+}
+
+static NSString *after(NSArray<NSString *> *args, NSString *flag) {
+    NSUInteger i = [args indexOfObject:flag];
+    return i != NSNotFound && i + 1 < args.count ? args[i + 1] : nil;
+}
+
+// What xcodebuild was asked to do, as Henge names it.
+static NSString *xcodebuildPhase(NSArray<NSString *> *args) {
+    if ([args containsObject:@"-exportArchive"]) {
+        // Exporting to App Store Connect with destination upload sends it as well.
+        NSString *options = after(args, @"-exportOptionsPlist");
+        NSDictionary *plist = options ? [NSDictionary dictionaryWithContentsOfFile:options] : nil;
+        return [plist[@"destination"] isEqual:@"upload"] ? @"upload" : @"export";
+    }
+    if ([args containsObject:@"-resolvePackageDependencies"]) return @"packages";
+    if ([args containsObject:@"-showBuildSettings"] || [args containsObject:@"-list"] || [args containsObject:@"-version"]) return nil;
+    for (NSString *one in @[ @"archive", @"test", @"build-for-testing", @"test-without-building", @"analyze", @"clean", @"docbuild" ])
+        if ([args containsObject:one]) return [one hasPrefix:@"test"] || [one hasSuffix:@"testing"] ? @"test" : one;
+    return @"build";
+}
+
+// One entry for each thing Xcode or its tools are doing: a build, an archive, an upload. Those under a runner's job say
+// which runner; the rest say whether Xcode or something else (Terminal, a script) started them.
+static NSArray *xcodeWork(NSDictionary<NSString *, NSString *> *runnerNames) {
+    int room = proc_listallpids(NULL, 0);
+    if (room <= 0) return @[];
+    NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)(room + 64) * sizeof(pid_t)];
+    pid_t *pids = buffer.mutableBytes;
+    int count = proc_listallpids(pids, (int)buffer.length);
+    NSMutableData *table = [NSMutableData dataWithLength:(NSUInteger)MAX(count, 1) * sizeof(Proc)];
+    Proc *all = table.mutableBytes;
+    int n = 0;
+    NSMutableDictionary<NSNumber *, NSNumber *> *at = [NSMutableDictionary dictionary];
+    for (int i = 0; i < count; i++) {
+        struct proc_bsdinfo info;
+        if (proc_pidinfo(pids[i], PROC_PIDTBSDINFO, 0, &info, sizeof info) != (int)sizeof info) continue;
+        Proc *p = &all[n];
+        if (proc_pidpath(pids[i], p->path, sizeof p->path) <= 0) continue;
+        p->pid = pids[i], p->ppid = (pid_t)info.pbi_ppid;
+        p->start = info.pbi_start_tvsec + info.pbi_start_tvusec / 1e6;
+        at[@(p->pid)] = @(n++);
+    }
+    NSMutableDictionary<NSNumber *, NSMutableArray<NSNumber *> *> *children = [NSMutableDictionary dictionary];
+    for (int i = 0; i < n; i++) {
+        NSMutableArray *list = children[@(all[i].ppid)];
+        if (!list) {
+            list = [NSMutableArray array];
+            children[@(all[i].ppid)] = list;
+        }
+        [list addObject:@(i)];
+    }
+    NSString *(^nameOf)(int) = ^NSString *(int i) { return @(all[i].path).lastPathComponent; };
+
+    // What its descendants are doing right now.
+    NSDictionary *(^activity)(int) = ^NSDictionary *(int root) {
+        int compiling = 0;
+        BOOL linking = NO, signing = NO, resources = NO;
+        NSMutableArray<NSNumber *> *todo = [children[@(all[root].pid)] mutableCopy] ?: [NSMutableArray array];
+        while (todo.count) {
+            int i = todo.lastObject.intValue;
+            [todo removeLastObject];
+            NSString *name = nameOf(i);
+            if ([name isEqualToString:@"swift-frontend"] || [name isEqualToString:@"clang"] || [name isEqualToString:@"clang++"] ||
+                [name isEqualToString:@"swiftc"] || [name isEqualToString:@"cc"])
+                compiling++;
+            else if ([name isEqualToString:@"ld"] || [name isEqualToString:@"ld64"] || [name hasPrefix:@"ld-"] || [name isEqualToString:@"libtool"])
+                linking = YES;
+            else if ([name isEqualToString:@"codesign"])
+                signing = YES;
+            else if ([name isEqualToString:@"actool"] || [name isEqualToString:@"ibtool"] || [name isEqualToString:@"ictool"])
+                resources = YES;
+            [todo addObjectsFromArray:children[@(all[i].pid)] ?: @[]];
+        }
+        NSMutableDictionary *what = [NSMutableDictionary dictionary];
+        if (compiling) what[@"activity"] = @"compiling", what[@"files"] = @(compiling);
+        else if (linking) what[@"activity"] = @"linking";
+        else if (signing) what[@"activity"] = @"signing";
+        else if (resources) what[@"activity"] = @"resources";
+        return what;
+    };
+
+    // Who started it: a runner (by its folder), Xcode, or something else.
+    NSString *(^ownerOf)(int, NSString *__autoreleasing *) = ^NSString *(int i, NSString *__autoreleasing *runner) {
+        for (int up = 0, j = i; up < 64; up++) {
+            NSNumber *parent = at[@(all[j].ppid)];
+            if (!parent) break;
+            j = parent.intValue;
+            NSString *path = @(all[j].path);
+            if ([path hasSuffix:@"/Runner.Worker"]) {
+                *runner = runnerNames[path.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent];
+                return @"runner";
+            }
+            if ([path hasSuffix:@"/Contents/MacOS/Xcode"]) return @"xcode";
+        }
+        return @"other";
+    };
+
+    NSMutableArray *found = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *taken = [NSMutableSet set];
+    double now = NSDate.date.timeIntervalSince1970;
+    void (^add)(int, NSString *, NSString *) = ^(int i, NSString *phase, NSString *target) {
+        NSString *runner = nil, *from = ownerOf(i, &runner);
+        NSMutableDictionary *one = [@{@"phase" : phase, @"from" : from, @"seconds" : @((int)MAX(0, now - all[i].start))} mutableCopy];
+        if (runner) one[@"runner"] = runner;
+        if (target.length) one[@"target"] = target;
+        [one addEntriesFromDictionary:activity(i)];
+        [found addObject:one];
+        [taken addObject:@(all[i].pid)];
+    };
+    BOOL (^inside)(int) = ^BOOL(int i) { // under something already listed
+        for (int up = 0, j = i; up < 64; up++) {
+            NSNumber *parent = at[@(all[j].ppid)];
+            if (!parent) return NO;
+            j = parent.intValue;
+            if ([taken containsObject:@(all[j].pid)]) return YES;
+        }
+        return NO;
+    };
+
+    // Outermost first, so a tool run by another one is described by the outer one.
+    NSMutableArray<NSNumber *> *order = [NSMutableArray array];
+    for (int i = 0; i < n; i++) [order addObject:@(i)];
+    [order sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        return all[a.intValue].start < all[b.intValue].start ? NSOrderedAscending : all[a.intValue].start > all[b.intValue].start ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (NSNumber *index in order) {
+        int i = index.intValue;
+        NSString *name = nameOf(i);
+        BOOL tool = [@[ @"xcodebuild", @"altool", @"notarytool", @"iTMSTransporter", @"xcodegen", @"swift-build", @"swift-package" ] containsObject:name];
+        if (!tool || inside(i)) continue;
+        NSArray<NSString *> *args = argumentsOf(all[i].pid);
+        NSString *where = after(args, @"-project") ?: after(args, @"-workspace") ?: after(args, @"-archivePath");
+        NSString *target = after(args, @"-scheme") ?: where.lastPathComponent.stringByDeletingPathExtension;
+        if ([name isEqualToString:@"xcodebuild"]) {
+            NSString *phase = xcodebuildPhase(args);
+            if (phase) add(i, phase, target);
+        } else if ([name isEqualToString:@"altool"]) {
+            BOOL upload = [args containsObject:@"--upload-app"] || [args containsObject:@"--upload-package"] || [args containsObject:@"--upload-hosted-content"];
+            NSString *file = after(args, @"-f") ?: after(args, @"--file");
+            if (upload || [args containsObject:@"--validate-app"]) add(i, upload ? @"upload" : @"validate", file.lastPathComponent);
+        } else if ([name isEqualToString:@"notarytool"]) {
+            if ([args containsObject:@"submit"]) add(i, @"notarize", nil);
+        } else if ([name isEqualToString:@"iTMSTransporter"]) {
+            add(i, @"upload", nil);
+        } else if ([name isEqualToString:@"xcodegen"]) {
+            add(i, @"project", nil);
+        } else {
+            add(i, @"swiftpm", nil);
+        }
+    }
+    // Xcode's own builds: its build service, while it has work under it.
+    for (int i = 0; i < n; i++) {
+        NSString *name = nameOf(i);
+        if (![name isEqualToString:@"SWBBuildService"] && ![name isEqualToString:@"XCBBuildService"]) continue;
+        if (inside(i) || ![activity(i)[@"activity"] length]) continue;
+        NSString *runner = nil;
+        if (![ownerOf(i, &runner) isEqualToString:@"xcode"]) continue;
+        add(i, @"build", nil);
+    }
+    // Under a runner, with no Xcode tool in it: make and the compilers (Henge's engine, say).
+    for (int i = 0; i < n; i++) {
+        if (![nameOf(i) isEqualToString:@"make"] || inside(i)) continue;
+        NSString *runner = nil;
+        if (![ownerOf(i, &runner) isEqualToString:@"runner"] || ![activity(i)[@"activity"] length]) continue;
+        add(i, @"make", nil);
+    }
+    return found;
+}
+
 static NSArray *runners(void) {
     int room = proc_listallpids(NULL, 0);
     if (room <= 0) return @[];
@@ -323,13 +566,20 @@ static NSArray *runners(void) {
             [file closeAndReturnError:NULL];
             NSString *text = head ? ([[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:head encoding:NSISOLatin1StringEncoding]) : nil;
             NSString *job = match(text, @"\"jobDisplayName\"\\s*:\\s*\"([^\"]+)\"", NO);
-            NSString *step = match(tail(log, 512 << 10), @"Processing step: DisplayName='([^'\n]+)'", YES);
+            NSDictionary *steps = stepsSoFar(log);
+            NSString *step = steps[@"step"];
             if (job) one[@"job"] = job;
             if (step) one[@"step"] = step;
+            one[@"steps"] = steps[@"steps"] ?: @0;
+            double now = NSDate.date.timeIntervalSince1970, began = [steps[@"start"] doubleValue];
+            if (began > 0) one[@"stepSeconds"] = @((int)MAX(0, now - began));
+            NSDate *created = [NSFileManager.defaultManager attributesOfItemAtPath:log error:NULL].fileCreationDate;
+            if (created) one[@"jobSeconds"] = @((int)MAX(0, now - created.timeIntervalSince1970));
         } else if (!busy) {
             NSString *line = match(tail(newestLog(root, @"Runner_"), 64 << 10), @"completed with result: (\\w+)", YES);
             if (line) one[@"result"] = line;
         }
+        one[@"root"] = root;
         [found addObject:one];
     }
     return found;
@@ -348,7 +598,15 @@ static int cpuBusy(void) {
 }
 
 static void reportStatus(void) {
-    NSMutableDictionary *status = [@{@"kind" : @"status", @"cpu" : @(cpuBusy()), @"runners" : runners()} mutableCopy];
+    NSMutableArray *list = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];
+    for (NSDictionary *one in runners()) {
+        names[one[@"root"]] = one[@"name"];
+        NSMutableDictionary *copy = [one mutableCopy];
+        [copy removeObjectForKey:@"root"];
+        [list addObject:copy];
+    }
+    NSMutableDictionary *status = [@{@"kind" : @"status", @"cpu" : @(cpuBusy()), @"runners" : list, @"work" : xcodeWork(names)} mutableCopy];
     @synchronized(worker) { if (spotlight) status[@"spotlight"] = spotlight; }
     report(status);
 }
