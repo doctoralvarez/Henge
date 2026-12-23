@@ -1,0 +1,48 @@
+{
+  "name": "Henge (fork de doctoralvarez)",
+  "identifier": "com.github.doctoralvarez.henge",
+  "website": "https://github.com/doctoralvarez/Henge",
+  "iconURL": "https://raw.githubusercontent.com/doctoralvarez/Henge/disco-ampliable/docs/icon.png",
+  "apps": [
+    {
+      "name": "Henge (fork)",
+      "bundleIdentifier": "com.henge.app",
+      "developerName": "Leviidev; fork by doctoralvarez",
+      "subtitle": "macOS on an iPad or iPhone, unofficial build",
+      "localizedDescription": "An unofficial fork of Henge (github.com/Leviidev/Henge), with a disk that can grow, a Mac that keeps working in the background and more. GPL-2.0; the source is at https://github.com/doctoralvarez/Henge.",
+      "iconURL": "https://raw.githubusercontent.com/doctoralvarez/Henge/disco-ampliable/docs/icon.png",
+      "tintColor": "#5B7CFA",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "0.6.6",
+          "buildVersion": "118",
+          "date": "2026-12-23T20:30:45Z",
+          "localizedDescription": "- Mac tools shows the device's temperature level below the runners (iOS gives four levels, not degrees), since when, and what to do at each one.\n- Xcode, in Mac tools, starts with what it is doing now: one row for each runner and one for each other build or upload (from Xcode itself, Terminal or a script). Build, archive, export, upload to App Store Connect, validating, notarizing, tests, resolving packages and more, with what it is at (compiling so many files, linking, signing), the job's step, the time it has taken and, from the second time on, an estimate of its progress from how long the same one took last time. The helper inside the Mac reads this from its processes and the runners' logs, and updates itself.\n- A test of bringing in a Mac no longer fails on Macs whose volume allocates more for a copy written in pieces.",
+          "downloadURL": "https://github.com/doctoralvarez/Nyxian/releases/download/henge-v0.6.6-118/Henge.ipa",
+          "size": 10375925,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit",
+          "dynamic-codesigning",
+          "get-task-allow"
+        ],
+        "privacy": {
+          "NSCameraUsageDescription": "Henge can use the volume buttons as the trackpad's mouse buttons. Receiving those presses needs the camera active; no video is recorded, saved or shown.",
+          "NSLocalNetworkUsageDescription": "Henge uses the local network to pair with this iPhone for JIT, without a computer.",
+          "NSLocationWhenInUseUsageDescription": "Only if you turn it on in Settings: following the location keeps your Mac running while you use another app. Henge doesn't keep or send it."
+        }
+      },
+      "version": "0.6.6",
+      "versionDate": "2026-12-23T20:30:45Z",
+      "versionDescription": "- Mac tools shows the device's temperature level below the runners (iOS gives four levels, not degrees), since when, and what to do at each one.\n- Xcode, in Mac tools, starts with what it is doing now: one row for each runner and one for each other build or upload (from Xcode itself, Terminal or a script). Build, archive, export, upload to App Store Connect, validating, notarizing, tests, resolving packages and more, with what it is at (compiling so many files, linking, signing), the job's step, the time it has taken and, from the second time on, an estimate of its progress from how long the same one took last time. The helper inside the Mac reads this from its processes and the runners' logs, and updates itself.\n- A test of bringing in a Mac no longer fails on Macs whose volume allocates more for a copy written in pieces.",
+      "downloadURL": "https://github.com/doctoralvarez/Nyxian/releases/download/henge-v0.6.6-118/Henge.ipa",
+      "size": 10375925
+    }
+  ],
+  "news": []
+}
