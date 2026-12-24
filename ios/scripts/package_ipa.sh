@@ -14,16 +14,35 @@ OUT="${HENGE_IPA_OUT:-$HOME/Desktop/Henge.ipa}" # HENGE_IPA_OUT: somewhere else 
 [ -d "$IOS/deps/StikJIT.xcframework" ] || "$IOS/scripts/fetch_deps.sh"
 cd "$IOS"
 xcodegen generate >/dev/null
-DD="$IOS/build/DerivedData"
-mkdir -p "$IOS/build"
-xcodebuild -project Henge.xcodeproj -scheme Henge -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$DD.buildlog" 2>&1 || {
-    # Never package what an older build left behind.
-    grep -E "error:|BUILD" "$DD.buildlog" | sort -u
-    echo "==> the build failed; nothing packaged" >&2
-    exit 1
+# HENGE_DERIVED_DATA: Xcode's build folder somewhere that outlives the checkout (a runner's), so the next build reuses it.
+DD="${HENGE_DERIVED_DATA:-$IOS/build/DerivedData}"
+LOG="$IOS/build/DerivedData.buildlog"
+mkdir -p "$IOS/build" "$DD"
+build() {
+    xcodebuild -project Henge.xcodeproj -scheme Henge -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+        -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" "$@" build > "$LOG" 2>&1
 }
-grep -E "BUILD" "$DD.buildlog" || true
+# Xcode's compilation cache: what was compiled before, by its content, comes back instead of being compiled again, even
+# from a fresh checkout. HENGE_XCODE_CACHE=0 turns it off; if a build with it fails, it is tried once without.
+CACHE=()
+if [ "${HENGE_XCODE_CACHE:-1}" != 0 ]; then
+    CACHE=(COMPILATION_CACHE_ENABLE_CACHING=YES)
+    [ -n "$HENGE_XCODE_CAS" ] && CACHE+=(COMPILATION_CACHE_CAS_PATH="$HENGE_XCODE_CAS")
+fi
+build "${CACHE[@]}" || {
+    if [ ${#CACHE[@]} -gt 0 ]; then
+        echo "==> the build failed with Xcode's compilation cache; once more without it"
+        grep -E "error:" "$LOG" | sort -u | head -5
+        build || true
+    fi
+    grep -q "BUILD SUCCEEDED" "$LOG" || {
+        # Never package what an older build left behind.
+        grep -E "error:|BUILD" "$LOG" | sort -u
+        echo "==> the build failed; nothing packaged" >&2
+        exit 1
+    }
+}
+grep -E "BUILD" "$LOG" || true
 APP="$DD/Build/Products/Release-iphoneos/Henge.app"
 rc=0
 for f in "$APP/Henge" "$APP/henge-jit.js" "$APP/PlugIns/HengeJITHelper.appex/HengeJITHelper" \

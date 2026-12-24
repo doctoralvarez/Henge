@@ -13,18 +13,25 @@ TP="$ROOT/third_party"
 if [ "$1" = mac ]; then
     BUILD="$ROOT/build/mac-restore"
     SDKNAME=macosx
-    CC=(xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=14.0)
+    CC=("$(xcrun --sdk macosx -f clang)" -arch arm64 -mmacosx-version-min=14.0)
     CMAKE_TARGET=(-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
 else
     BUILD="$ROOT/build/ios"
     SDKNAME=iphoneos
-    CC=(xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0)
+    CC=("$(xcrun --sdk iphoneos -f clang)" -arch arm64 -miphoneos-version-min=17.0)
     CMAKE_TARGET=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0)
 fi
 OUT="$BUILD/restore"
 DEPS="$BUILD/deps"
 SDK="$(xcrun --sdk $SDKNAME --show-sdk-path)"
 CC+=(-isysroot "$SDK")
+# ccache, when the Mac has it: after a fresh checkout every file looks new, but what was compiled before comes from its
+# cache. HENGE_CCACHE=0 turns it off.
+LAUNCH=()
+if [ "${HENGE_CCACHE:-1}" != 0 ] && command -v ccache >/dev/null; then
+    CC=(ccache "${CC[@]}")
+    LAUNCH=(-DCMAKE_C_COMPILER_LAUNCHER=ccache)
+fi
 mkdir -p "$OUT"
 COMMON=(-O2 -w -DHAVE_CONFIG_H -I"$TP/restore_config" -I"$TP" -I"$TP/libusb-1.0" -I"$TP/curl_include"
         -I"$TP/libplist/include" -I"$TP/libimobiledevice-glue/include" -I"$TP/libusbmuxd/include"
@@ -49,7 +56,7 @@ compile() { # name extra-flags... -- files...
 
 # libzip: cmake makes its config headers and the library.
 if [ ! -f "$DEPS/libzip/lib/libzip.a" ]; then
-    cmake -S "$TP/libzip" -B "$DEPS/libzip" "${CMAKE_TARGET[@]}" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    cmake -S "$TP/libzip" -B "$DEPS/libzip" "${CMAKE_TARGET[@]}" "${LAUNCH[@]}" -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DZLIB_INCLUDE_DIR="$SDK/usr/include" -DZLIB_LIBRARY="$SDK/usr/lib/libz.tbd" -DENABLE_COMMONCRYPTO=OFF \
         -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF -DENABLE_WINDOWS_CRYPTO=OFF -DENABLE_BZIP2=OFF \

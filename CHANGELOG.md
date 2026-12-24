@@ -4,6 +4,14 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## Builds (no new version)
+
+- What was compiled before comes back instead of being compiled again: ccache for the engine and the installer, and
+  Xcode's compilation cache for the app (`HENGE_XCODE_CACHE=0` turns it off; a build that fails with it is tried once
+  without). The own Mac keeps them in ~/Library/Caches/henge-build; GitHub keeps them between runs.
+- `tools/kit_sin_internet.sh` makes a .zip to build on that Mac without internet: `zsh compilar.sh` uses what the runner
+  already has (Husk's libraries, the icon, the caches) and leaves the IPA on the Desktop.
+
 ## 0.6.6 (118)
 
 - Mac tools shows the device's temperature level below the runners (iOS gives four levels, not degrees), since when, and

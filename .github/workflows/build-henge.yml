@@ -33,6 +33,14 @@ env:
   #   IOS_DEPS ?= $(HOME)/Documents/Coding/Husk/build/ios-arm64/sysroot
   # (HUSK is only read by ios/scripts/fetch_deps.sh.)
   IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
+  # What was compiled before comes back from these: ccache for the engine and the installer, Xcode's compilation
+  # cache for the app. Kept between builds (actions/cache below; on own-mac they simply stay on the Mac).
+  CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_NOHASHDIR: "1"
+  CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+  CCACHE_MAXSIZE: 2G
+  HENGE_XCODE_CAS: ${{ github.workspace }}/.cache/xcode-cas
 
 jobs:
   build:
@@ -110,10 +118,21 @@ jobs:
             Husk/build
           key: husk-ios-arm64-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
 
+      - name: Bring back what earlier builds compiled
+        if: inputs.runner != 'own-mac'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/ccache
+            .cache/xcode-cas
+          key: henge-compiled-${{ github.run_id }}
+          restore-keys: henge-compiled-
+
       - name: Install build tools
         run: |
           set -euxo pipefail
-          brew install xcodegen meson ninja pkg-config
+          brew install xcodegen meson ninja pkg-config ccache
+          ccache -z
           # Runner images ship rustup; add the iOS target if it's missing.
           rustup target add aarch64-apple-ios || {
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -154,6 +173,10 @@ jobs:
       - name: Package Henge.ipa
         working-directory: Henge
         run: zsh ios/scripts/package_ipa.sh
+
+      - name: How much came from the caches
+        if: always()
+        run: ccache -s || true
 
       - name: Show the build log if packaging failed
         if: failure()
