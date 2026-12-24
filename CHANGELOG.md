@@ -4,6 +4,13 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.7 (119)
+
+- Turn On JIT no longer takes the port of another device on the same Wi-Fi: since iOS 26 each device advertises the
+  port it picked at boot, and the helper took the first that answered (an iPhone nearby: "Timed out connecting to
+  10.7.0.1:58971" on the iPad, with LocalDevVPN connected). Now only this device's own service counts (registered on
+  it, or on the network under its own name); without it, the helper scans this device's ports as before.
+
 ## Builds (no new version)
 
 - What was compiled before comes back instead of being compiled again: ccache for the engine and the installer, and

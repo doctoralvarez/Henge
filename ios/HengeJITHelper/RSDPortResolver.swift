@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Fork doctoralvarez/Henge — version 1.1.0
+// Changelog:
+//  - 1.1.0 (2026-12-24 13:58 America/Mazatlan): only this device's own _remotepairing._tcp counts (LocalOnly,
+//    then by host name); another device's port (an iPhone on the same Wi-Fi) made JIT time out. Needs testing.
+//  - 1.0.0: upstream.
 import Foundation
 import dnssd
 
@@ -9,6 +14,13 @@ import dnssd
 /// (RemotePairingPortDiscovery) connects to the service to learn its port, and on some devices that never
 /// becomes ready. This reads the port from the service's SRV record with DNSServiceResolve instead, which
 /// needs no connection.
+///
+/// Only this device's own service counts (fork doctoralvarez/Henge, 2026-12-24): other devices on the same Wi-Fi
+/// advertise `_remotepairing._tcp` too, and the first one to answer used to win. An iPhone nearby gave its port
+/// (58971 on iPhone-Dr-Alvarez.local.), Henge tried it at 10.7.0.1 (this iPad, through LocalDevVPN) and every
+/// attempt timed out. Now: services registered on this device (LocalOnly) first; then, on the network, only one
+/// whose host is this device's own name; with none, no port, so the helper scans 10.7.0.1 itself.
+/// Needs proper testing on a device.
 enum RSDPortResolver {
     struct Result {
         var port: UInt16?
@@ -20,13 +32,49 @@ enum RSDPortResolver {
 
     /// Blocks for at most `timeout`. Call it off the main thread.
     static func resolve(timeout: TimeInterval = 4) -> Result {
-        let state = State()
+        // 1. this device's own registration only
+        let local = browse(interface: UInt32.max /* kDNSServiceInterfaceIndexLocalOnly */, timeout: min(2, timeout),
+                           accept: { _ in true })
+        if local.port != nil { return Result(port: local.port, detail: local.detail + " (this device)") }
+        // 2. the network, keeping only a host with this device's own name
+        let own = ownHostNames()
+        let network = browse(interface: 0, timeout: max(1, timeout - 2), accept: { host in
+            own.contains(normalized(host))
+        })
+        if network.port != nil { return Result(port: network.port, detail: network.detail + " (this device by name)") }
+        return Result(port: nil, detail: "this device's own service not found (\(local.detail); \(network.detail))")
+    }
+
+    /// This device's host names as mDNS shows them ("ipad-dr-alvarez.local"), lowercased, without a final dot.
+    private static func ownHostNames() -> Set<String> {
+        var names = Set<String>()
+        let processName = normalized(ProcessInfo.processInfo.hostName)
+        if !processName.isEmpty { names.insert(processName) }
+        var buffer = [CChar](repeating: 0, count: 256)
+        if gethostname(&buffer, buffer.count) == 0 {
+            let name = normalized(String(cString: buffer))
+            if !name.isEmpty { names.insert(name) }
+        }
+        for name in Array(names) where !name.hasSuffix(".local") && name != "localhost" { names.insert(name + ".local") }
+        names.remove("localhost")
+        names.remove("localhost.local")
+        return names
+    }
+
+    private static func normalized(_ host: String) -> String {
+        var value = host.lowercased()
+        while value.hasSuffix(".") { value.removeLast() }
+        return value
+    }
+
+    private static func browse(interface: UInt32, timeout: TimeInterval, accept: @escaping (String) -> Bool) -> Result {
+        let state = State(accept: accept)
         let queue = DispatchQueue(label: "com.henge.app.jit-helper.rsd-port")
         let context = Unmanaged.passRetained(state)
         defer { context.release() }
 
         var browseRef: DNSServiceRef?
-        let browseError = DNSServiceBrowse(&browseRef, 0, 0, serviceType, "local.", browseCallback,
+        let browseError = DNSServiceBrowse(&browseRef, 0, interface, serviceType, "local.", browseCallback,
                                            context.toOpaque())
         guard browseError == kDNSServiceErr_NoError, let browseRef else {
             return Result(port: nil, detail: "browse could not start (\(describe(browseError)))")
@@ -45,6 +93,7 @@ enum RSDPortResolver {
                 return Result(port: port, detail: "resolved \(serviceType) to port \(port) on \(state.host ?? "?")")
             }
             var detail = "no port within \(Int(timeout))s: \(state.seen) service(s) seen"
+            if !state.skipped.isEmpty { detail += ", other devices skipped: \(state.skipped.joined(separator: ", "))" }
             if let error = state.lastError { detail += ", last error \(describe(error))" }
             return Result(port: nil, detail: detail)
         }
@@ -53,6 +102,9 @@ enum RSDPortResolver {
     /// Only touched on `queue` once the browse has started.
     private final class State {
         let done = DispatchSemaphore(value: 0)
+        let accept: (String) -> Bool
+        var skipped: [String] = []
+        init(accept: @escaping (String) -> Bool) { self.accept = accept }
         var queue: DispatchQueue?
         var resolveRefs: [DNSServiceRef] = []
         var seen = 0
@@ -99,7 +151,13 @@ enum RSDPortResolver {
         // The port arrives in network byte order.
         let value = UInt16(bigEndian: port)
         guard value != 0 else { return }
-        state.finish(port: value, host: host.map { String(cString: $0) } ?? "?")
+        let hostName = host.map { String(cString: $0) } ?? "?"
+        // another device's service (an iPhone on the same Wi-Fi): its port is not this device's
+        guard state.accept(hostName) else {
+            if !state.skipped.contains(hostName) { state.skipped.append(hostName) }
+            return
+        }
+        state.finish(port: value, host: hostName)
     }
 
     private static func describe(_ error: DNSServiceErrorType) -> String {
