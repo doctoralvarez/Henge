@@ -4,6 +4,13 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.8 (120)
+
+- Henge closed when the iPad's Notification Center came down over a running Mac (0.6.6, Dec 24): Metal was building a
+  pipeline for the Mac's screen right then and failed inside ("os_unfair_lock is corrupt"). The GPU is now let go as
+  soon as Henge stops being active, not only in the background, and taken back when it is active again.
+- While the Mac is on screen, the gestures from the screen's edges wait for a second swipe (the first goes to the Mac).
+
 ## 0.6.7 (119)
 
 - Turn On JIT no longer takes the port of another device on the same Wi-Fi: since iOS 26 each device advertises the

@@ -1,3 +1,8 @@
+// Fork doctoralvarez/Henge - version 1.1.0
+// Changelog:
+//  - 1.1.0 (2026-12-24 15:59 America/Mazatlan): the GPU is let go as soon as Henge stops being active (Notification
+//    Center, Control Center, an alert), not only in the background. Henge 0.6.6 closed while the iPad's Notification
+//    Center came down: Metal was building a pipeline for the Mac's screen (os_unfair_lock corrupt). Needs proper testing.
 import AVFAudio
 import CoreLocation
 import UIKit
@@ -28,6 +33,8 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in MainActor.assumeIsolated { act(note) } })
         }
         on(UIApplication.didEnterBackgroundNotification) { [weak self] _ in self?.left() }
+        // Notification Center or Control Center over Henge: no GPU work until it is active again
+        on(UIApplication.willResignActiveNotification) { [weak self] _ in self?.left() }
         on(UIApplication.willEnterForegroundNotification) { [weak self] _ in
             // The GPU is Henge's again once it is really in front.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

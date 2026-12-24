@@ -1,3 +1,8 @@
+// Fork doctoralvarez/Henge - version 1.1.0
+// Changelog:
+//  - 1.1.0 (2026-12-24 15:59 America/Mazatlan): while the Mac is on screen, Henge asks iPadOS to hold back the
+//    gestures from the screen's edges (Notification Center from the top): a first swipe goes to the Mac, a second
+//    one opens it. Needs proper testing.
 import SwiftUI
 import UIKit
 import GameController
@@ -183,8 +188,12 @@ enum PointerLock {
             if patched.insert(ObjectIdentifier(kind)).inserted {
                 let answer: @convention(block) (UIViewController) -> Bool = { _ in wanted }
                 class_replaceMethod(kind, #selector(getter: UIViewController.prefersPointerLocked), imp_implementationWithBlock(answer), "B@:")
+                // the screen's edges too: Notification Center and the like wait for a second swipe while the Mac is on screen
+                let edges: @convention(block) (UIViewController) -> UInt = { _ in wanted ? UIRectEdge.all.rawValue : 0 }
+                class_replaceMethod(kind, #selector(getter: UIViewController.preferredScreenEdgesDeferringSystemGestures), imp_implementationWithBlock(edges), "Q@:")
             }
             root.setNeedsUpdateOfPrefersPointerLocked()
+            root.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         }
     }
 
