@@ -1,3 +1,6 @@
+// Fork doctoralvarez/Henge - version 1.0.0
+// Changelog:
+//  - 1.0.0 (2026-12-24 17:11 America/Mazatlan): scroll speed slider from 0.01x (was 0.1x).
 import SwiftUI
 import GameController
 
@@ -620,8 +623,8 @@ struct SessionView: View {
                     }
                     .pickerStyle(.segmented)
                     Toggle("Sharp edges", isOn: $sharpCursor)
-                    LabeledContent("Scroll speed", value: String(format: "%.1f×", scrollSpeed))
-                    Slider(value: $scrollSpeed, in: 0.1...1.5)
+                    LabeledContent("Scroll speed", value: String(format: scrollSpeed < 0.1 ? "%.2f×" : "%.1f×", scrollSpeed))
+                    Slider(value: $scrollSpeed, in: 0.01...1.5)
                     Text("The Mac supplies a small pointer image. Enlarging it can look blurry; 1× is the sharpest on an iPad. Scroll speed changes apply immediately.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

@@ -4,6 +4,12 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.9 (121)
+
+- Scroll speed (session Details and Settings) goes down to 0.01x. Even at 0.1x a trackpad scrolled fast: every
+  scroll event sent at least one whole wheel unit. Fractions of a unit are now kept and add up, so slow speeds
+  really are slow.
+
 ## 0.6.8 (120)
 
 - Henge closed when the iPad's Notification Center came down over a running Mac (0.6.6, Dec 24): Metal was building a

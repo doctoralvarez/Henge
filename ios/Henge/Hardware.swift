@@ -1,5 +1,8 @@
-// Fork doctoralvarez/Henge - version 1.1.0
+// Fork doctoralvarez/Henge - version 1.2.0
 // Changelog:
+//  - 1.2.0 (2026-12-24 17:11 America/Mazatlan): scroll speed goes down to 0.01x. Each event used to send at
+//    least one whole wheel unit, so 0.1x still scrolled fast on a trackpad; fractions are now kept and add
+//    up until they make a unit.
 //  - 1.1.0 (2026-12-24 15:59 America/Mazatlan): while the Mac is on screen, Henge asks iPadOS to hold back the
 //    gestures from the screen's edges (Notification Center from the top): a first swipe goes to the Mac, a second
 //    one opens it. Needs proper testing.
@@ -227,6 +230,7 @@ final class HardwareMouse {
     private var reverse = false
     private var scrollsLogged = 0 // the first few, to see what a device's raw values look like
     private var lastScrollFirst: Float = 0, lastScrollSecond: Float = 0
+    private var scrollCarryVertical: Float = 0, scrollCarryHorizontal: Float = 0
 
     func start() {
         let defaults = UserDefaults.standard
@@ -341,10 +345,10 @@ final class HardwareMouse {
         let defaults = UserDefaults.standard
         let configured = defaults.object(forKey: Self.scrollSpeedKey) == nil
             ? 0.3 : defaults.double(forKey: Self.scrollSpeedKey)
-        let scale = Float(configured.isFinite ? min(max(configured, 0.1), 1.5) : 0.3)
+        let scale = Float(configured.isFinite ? min(max(configured, Double(Self.slowestScroll)), 1.5) : 0.3)
         let way: Int32 = reverse ? -1 : 1
-        let horizontal = way * Self.wheelUnits(horizontalRaw, scale: scale)
-        let vertical = way * Self.wheelUnits(verticalRaw, scale: scale)
+        let horizontal = way * Self.wheelUnits(horizontalRaw, scale: scale, carry: &scrollCarryHorizontal)
+        let vertical = way * Self.wheelUnits(verticalRaw, scale: scale, carry: &scrollCarryVertical)
         if scrollsLogged < 24 {
             scrollsLogged += 1
             HengeLog.log("input", "scroll raw: \(first), \(second); units: \(horizontal), \(vertical)")
@@ -352,9 +356,18 @@ final class HardwareMouse {
         if horizontal != 0 || vertical != 0 { henge_vm_mouse_scroll(horizontal, vertical) }
     }
 
-    private static func wheelUnits(_ value: Float, scale: Float) -> Int32 {
-        guard value.isFinite else { return 0 }
-        let units = Int32(min(32, (22 * scale * abs(value).squareRoot()).rounded()))
-        return value < 0 ? -units : units
+    /// The slowest scroll speed the settings offer.
+    static let slowestScroll: Float = 0.01
+
+    /// Whole wheel units for this event; what is left of a unit is kept for the next ones (same direction),
+    /// so very slow speeds scroll a little instead of one unit per event or none.
+    private static func wheelUnits(_ value: Float, scale: Float, carry: inout Float) -> Int32 {
+        guard value.isFinite, value != 0 else { return 0 }
+        let amount = min(32, 22 * scale * abs(value).squareRoot()) * (value < 0 ? -1 : 1)
+        if (carry < 0) != (amount < 0) { carry = 0 }
+        carry += amount
+        let units = carry.rounded(.towardZero)
+        carry -= units
+        return Int32(units)
     }
 }

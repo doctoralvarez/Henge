@@ -1,3 +1,6 @@
+// Fork doctoralvarez/Henge - version 1.0.0
+// Changelog:
+//  - 1.0.0 (2026-12-24 17:11 America/Mazatlan): scroll speed slider from 0.01x (was 0.1x).
 import SwiftUI
 
 struct SettingsView: View {
@@ -89,7 +92,7 @@ struct SettingsView: View {
                         Toggle("Reverse scrolling", isOn: $reverseScrolling)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Scroll speed")
-                            Slider(value: $scrollSpeed, in: 0.1...1.5)
+                            Slider(value: $scrollSpeed, in: 0.01...1.5)
                         }
                         Toggle("Swap physical right and middle buttons", isOn: $swapMouseButtons)
                         Text("Only enable this if your physical mouse's right and middle buttons are reversed in the Mac. Touch controls stay unchanged. Restart the Mac session to apply.")
