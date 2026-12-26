@@ -4,6 +4,10 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.10 (122)
+
+- The installed version shows in Settings (New versions) and in a session's Details (About).
+
 ## 0.6.9 (121)
 
 - Scroll speed (session Details and Settings) goes down to 0.01x. Even at 0.1x a trackpad scrolled fast: every

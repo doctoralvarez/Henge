@@ -1,5 +1,6 @@
-// Fork doctoralvarez/Henge - version 1.0.0
+// Fork doctoralvarez/Henge - version 1.1.0
 // Changelog:
+//  - 1.1.0 (2026-12-25 20:38 America/Mazatlan): Details shows the installed Henge version (About).
 //  - 1.0.0 (2026-12-24 17:11 America/Mazatlan): scroll speed slider from 0.01x (was 0.1x).
 import SwiftUI
 import GameController
@@ -627,6 +628,9 @@ struct SessionView: View {
                     Slider(value: $scrollSpeed, in: 0.01...1.5)
                     Text("The Mac supplies a small pointer image. Enlarging it can look blurry; 1× is the sharpest on an iPad. Scroll speed changes apply immediately.")
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("About") {
+                    LabeledContent("Henge", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")   // 1.1.0
                 }
                 Section("Build mode") {
                     Toggle("Build mode", isOn: Binding(get: { MacMonitor.buildMode }, set: { monitor.setBuildMode($0) }))

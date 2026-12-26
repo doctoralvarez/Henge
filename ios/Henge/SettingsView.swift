@@ -1,5 +1,6 @@
-// Fork doctoralvarez/Henge - version 1.0.0
+// Fork doctoralvarez/Henge - version 1.1.0
 // Changelog:
+//  - 1.1.0 (2026-12-25 20:38 America/Mazatlan): the installed version shows in New versions.
 //  - 1.0.0 (2026-12-24 17:11 America/Mazatlan): scroll speed slider from 0.01x (was 0.1x).
 import SwiftUI
 
@@ -184,6 +185,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Desk.card)
                 Section("New versions") {
+                    LabeledContent("Henge", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")   // 1.1.0: the version that is installed
                     Toggle("Check once a day", isOn: $updateCheck)
                     Button(updates.checking ? "Checking…" : "Check now") { updates.check() }.disabled(updates.checking)
                     if let found = updates.build { Link(found.text, destination: found.url) }
