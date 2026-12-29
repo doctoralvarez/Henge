@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# henge-iphone.py 1.1.0 (2026-12-28 17:10 America/Mazatlan)
+# henge-iphone.py 1.2.0 (2026-12-28 17:15 America/Mazatlan)
 #
 # Runs inside macOS on a Henge virtual Mac. The virtual Mac has no USB port the iPhone can reach (iPadOS gives no
 # app access to a connected iPhone), but its user-mode network can open TCP connections to the iPad's local
@@ -16,6 +16,10 @@
 #   USBMUXD_SOCKET_ADDRESS=unix:/tmp/henge-usbmuxd <program>
 #
 # Changelog
+# 1.2.0 (2026-12-28 17:15): iloader got the record and then "device does not have pairing file" (lockdown's
+#        InvalidHostID: the iPhone doesn't know that pairing). --check now asks the iPhone itself (lockdown
+#        StartSession with each pairing file's HostID) and says which file it accepts; with several pairing files
+#        in the folder, the one the iPhone accepts is the one sent.
 # 1.1.0 (2026-12-28 17:10): iloader said "device does not have pairing file": the pairing record now always goes
 #        out for our iPhone (UDID compared without case, no UDID asked is fine), it is completed with the keys
 #        idevice requires (WiFiMACAddress, SystemBUID, HostID; text certificates become data), every request is
@@ -38,7 +42,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SYSTEM_SOCKET = "/var/run/usbmuxd"
 MOVED_SOCKET = "/var/run/usbmuxd.henge-original"
 DEFAULT_SOCKET = "/tmp/henge-usbmuxd"
@@ -64,16 +68,45 @@ def folder():
     return os.path.join(home, "Henge", "iPhone")
 
 
+ACCEPTED = {}
+
+
+def lockdown_try(ip, rec):
+    """Asks the iPhone's lockdown to start a session with this record's HostID. Returns (ok, detail)."""
+    s = socket.create_connection((ip, LOCKDOWN_PORT), timeout=8)
+    try:
+        def ask(obj):
+            body = plistlib.dumps(obj, fmt=plistlib.FMT_XML)
+            s.sendall(struct.pack(">I", len(body)) + body)
+            n = struct.unpack(">I", recv_exact(s, 4))[0]
+            return plistlib.loads(recv_exact(s, n))
+        ask({"Label": "henge-iphone", "Request": "QueryType"})
+        r = ask({"Label": "henge-iphone", "Request": "StartSession",
+                 "HostID": rec.get("HostID", ""), "SystemBUID": rec.get("SystemBUID", "")})
+        if r.get("Error"):
+            return False, str(r.get("Error"))
+        return True, "SSL" if r.get("EnableSessionSSL") else "ok"
+    finally:
+        s.close()
+
+
+def candidate_files():
+    if ARGS.pair:
+        return [os.path.expanduser(ARGS.pair)]
+    out = []
+    for p in sorted(glob.glob(os.path.join(folder(), "*"))):
+        if p.lower().endswith(PAIR_EXTS) and not os.path.basename(p).startswith("."):
+            out.append(p)
+    return out
+
+
 def load_pairing():
     """Returns (udid, record dict, raw bytes) or raises with a readable message."""
     paths = []
-    if ARGS.pair:
-        paths = [os.path.expanduser(ARGS.pair)]
-    else:
-        d = folder()
-        for p in sorted(glob.glob(os.path.join(d, "*"))):
-            if p.lower().endswith(PAIR_EXTS) and not os.path.basename(p).startswith("."):
-                paths.append(p)
+    paths = candidate_files()
+    # the file the iPhone accepted goes first
+    good = [p for p in paths if ACCEPTED.get(p)]
+    paths = good + [p for p in paths if p not in good]
     if not paths:
         raise RuntimeError("no pairing file in %s (put StikDebug's or SideStore's pairing file there)" % folder())
     errors = []
@@ -303,6 +336,42 @@ def handle(conn):
             pass
 
 
+def check_lockdown():
+    """Tries each pairing file against the iPhone. Returns True when one is accepted."""
+    try:
+        ip = load_ip()
+    except Exception as e:
+        print("iPhone: %s" % e)
+        return False
+    any_ok = False
+    for p in candidate_files():
+        name = os.path.basename(p)
+        try:
+            rec = plistlib.loads(open(p, "rb").read())
+        except Exception as e:
+            print("  %s: unreadable (%s)" % (name, e))
+            continue
+        if not isinstance(rec, dict) or "HostID" not in rec:
+            print("  %s: not a classic pairing file (no HostID)" % name)
+            continue
+        try:
+            ok, detail = lockdown_try(ip, rec)
+        except Exception as e:
+            print("  %s: could not ask the iPhone (%s)" % (name, e))
+            continue
+        if ok:
+            ACCEPTED[p] = True
+            any_ok = True
+            print("  %s: the iPhone ACCEPTS this pairing" % name)
+        else:
+            print("  %s: the iPhone REJECTS it (%s)" % (name, detail))
+    if not any_ok:
+        print("No pairing file is accepted by the iPhone. It forgot those pairings (iOS update, 'Trust'")
+        print("reset, or the file is from another computer). Make a new one with iloader on a real Mac,")
+        print("with the cable, once (Pairing / Manage pairing file), and put it in this folder.")
+    return any_ok
+
+
 def check():
     ok = True
     try:
@@ -329,6 +398,9 @@ def check():
         s = socket.create_connection((ip, LOCKDOWN_PORT), timeout=8)
         s.close()
         print("iPhone at %s: lockdown port %d answers" % (ip, LOCKDOWN_PORT))
+        print("Asking the iPhone which pairing file it knows:")
+        if not check_lockdown():
+            ok = False
     except Exception as e:
         ok = False
         print("iPhone: can't reach port %d: %s (same Wi-Fi as the iPad? iPhone unlocked?)" % (LOCKDOWN_PORT, e))
@@ -364,6 +436,11 @@ def main():
 
     if ARGS.check:
         sys.exit(check())
+
+    try:
+        check_lockdown()
+    except Exception as e:
+        log("pairing test skipped: %s" % e)
 
     if not ARGS.takeover:
         serve(ARGS.socket or DEFAULT_SOCKET)
