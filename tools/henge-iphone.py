@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# henge-iphone.py 1.0.0 (2026-12-28 16:40 America/Mazatlan)
+# henge-iphone.py 1.1.0 (2026-12-28 17:10 America/Mazatlan)
 #
 # Runs inside macOS on a Henge virtual Mac. The virtual Mac has no USB port the iPhone can reach (iPadOS gives no
 # app access to a connected iPhone), but its user-mode network can open TCP connections to the iPad's local
@@ -16,6 +16,12 @@
 #   USBMUXD_SOCKET_ADDRESS=unix:/tmp/henge-usbmuxd <program>
 #
 # Changelog
+# 1.1.0 (2026-12-28 17:10): iloader said "device does not have pairing file": the pairing record now always goes
+#        out for our iPhone (UDID compared without case, no UDID asked is fine), it is completed with the keys
+#        idevice requires (WiFiMACAddress, SystemBUID, HostID; text certificates become data), every request is
+#        shown in the window, and --check lists the keys the pairing file is missing. The iPhone is now shown as a
+#        USB device (apps then ask this usbmuxd for the pairing record and tunnel through it, as with a cable);
+#        --as-network shows it as a Wi-Fi device like 1.0.0.
 # 1.0.0 (2026-12-28 16:40): first version: ListDevices, Listen, Connect, ReadPairRecord, ReadBUID, SavePairRecord,
 #        DeletePairRecord, ListListeners; Network device with a macOS sockaddr NetworkAddress; check command.
 #        Needs proper testing with a real iPhone.
@@ -32,7 +38,7 @@ import sys
 import threading
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SYSTEM_SOCKET = "/var/run/usbmuxd"
 MOVED_SOCKET = "/var/run/usbmuxd.henge-original"
 DEFAULT_SOCKET = "/tmp/henge-usbmuxd"
@@ -87,12 +93,37 @@ def load_pairing():
             if not udid:
                 errors.append("%s: has no UDID; add udid.txt with the iPhone's UDID" % os.path.basename(p))
                 continue
-            # what we hand out is the pairing file as XML, without the UDID key it may carry
-            out = dict(rec)
+            out = normalize(rec, udid)
             return udid, out, plistlib.dumps(out, fmt=plistlib.FMT_XML)
         except Exception as e:
             errors.append("%s: %s" % (os.path.basename(p), e))
     raise RuntimeError("; ".join(errors))
+
+
+DATA_KEYS = ("DeviceCertificate", "HostCertificate", "HostPrivateKey", "RootCertificate", "RootPrivateKey")
+REQUIRED = DATA_KEYS + ("SystemBUID", "HostID", "WiFiMACAddress")
+
+
+def missing_keys(rec):
+    return [k for k in REQUIRED if k not in rec]
+
+
+def normalize(rec, udid):
+    """The record idevice (iloader) and libimobiledevice accept: certificates and keys as data, the strings they
+    require present. Lockdown checks only the certificates, so placeholders are fine for the rest."""
+    out = dict(rec)
+    for k in DATA_KEYS:
+        v = out.get(k)
+        if isinstance(v, str):
+            out[k] = v.encode("utf-8")
+    if not out.get("WiFiMACAddress"):
+        out["WiFiMACAddress"] = "00:00:00:00:00:00"
+    if not out.get("SystemBUID"):
+        out["SystemBUID"] = out.get("HostID", "00000000-0000-0000-0000-000000000000")
+    if not out.get("HostID"):
+        out["HostID"] = out["SystemBUID"]
+    out["UDID"] = udid
+    return out
 
 
 def load_ip():
@@ -114,14 +145,26 @@ def network_address(ip):
 def device_entry():
     udid, _, _ = load_pairing()
     ip = load_ip()
-    props = {
-        "ConnectionType": "Network",
-        "DeviceID": DEVICE_ID,
-        "EscapedFullServiceName": "henge-wifi@" + udid,
-        "InterfaceIndex": 0,
-        "NetworkAddress": network_address(ip),
-        "SerialNumber": udid,
-    }
+    if ARGS.as_network:
+        props = {
+            "ConnectionType": "Network",
+            "DeviceID": DEVICE_ID,
+            "EscapedFullServiceName": "henge-wifi@" + udid,
+            "InterfaceIndex": 0,
+            "NetworkAddress": network_address(ip),
+            "SerialNumber": udid,
+        }
+    else:
+        # looks like a cable: every connection goes through Connect, which reaches the iPhone over Wi-Fi
+        props = {
+            "ConnectionSpeed": 480000000,
+            "ConnectionType": "USB",
+            "DeviceID": DEVICE_ID,
+            "LocationID": 0x01100000,
+            "ProductID": 0x12A8,
+            "SerialNumber": udid,
+            "USBSerialNumber": udid.replace("-", ""),
+        }
     return {"DeviceID": DEVICE_ID, "MessageType": "Attached", "Properties": props}
 
 
@@ -184,8 +227,7 @@ def handle(conn):
                 continue
             msg = plistlib.loads(body)
             kind = msg.get("MessageType", "")
-            if ARGS.verbose:
-                log("<- %s" % kind)
+            log("<- %s%s" % (kind, (" " + str(msg.get("PairRecordID"))) if "PairRecordID" in msg else ""))
             if kind == "ListDevices":
                 try:
                     send_plist(conn, tag, {"DeviceList": [device_entry()]})
@@ -214,10 +256,11 @@ def handle(conn):
             elif kind == "ReadPairRecord":
                 try:
                     udid, _, raw = load_pairing()
-                    if msg.get("PairRecordID") not in (udid, None):
-                        result(conn, tag, 2)
-                    else:
-                        send_plist(conn, tag, {"PairRecordData": raw})
+                    asked = str(msg.get("PairRecordID") or udid)
+                    if asked.lower().replace("-", "") != udid.lower().replace("-", ""):
+                        log("ReadPairRecord for %s, but the pairing file is for %s: sending it anyway" % (asked, udid))
+                    send_plist(conn, tag, {"PairRecordData": raw})
+                    log("-> pairing record sent (%d bytes)" % len(raw))
                 except Exception as e:
                     log("ReadPairRecord: %s" % e)
                     result(conn, tag, 2)
@@ -265,6 +308,17 @@ def check():
     try:
         udid, rec, _ = load_pairing()
         print("Pairing file: OK (iPhone %s)" % udid)
+        raw_rec = None
+        for p in sorted(glob.glob(os.path.join(folder(), "*"))) if not ARGS.pair else [os.path.expanduser(ARGS.pair)]:
+            if p.lower().endswith(PAIR_EXTS):
+                try:
+                    raw_rec = plistlib.loads(open(p, "rb").read())
+                    break
+                except Exception:
+                    pass
+        miss = missing_keys(raw_rec or {})
+        if miss:
+            print("  the file lacks %s (filled in when sent)" % ", ".join(miss))
         if not rec.get("WiFiMACAddress") and not rec.get("EnableWifiConnections", True):
             print("  note: this pairing file may not allow Wi-Fi")
     except Exception as e:
@@ -303,6 +357,7 @@ def main():
     ap.add_argument("--pair", default=None, help="pairing file")
     ap.add_argument("--ip", default=None, help="iPhone Wi-Fi address")
     ap.add_argument("--udid", default=None, help="iPhone UDID, if the pairing file has none")
+    ap.add_argument("--as-network", action="store_true", help="show the iPhone as a Wi-Fi device, not as USB")
     ap.add_argument("--check", action="store_true", help="check the pairing file and that the iPhone answers")
     ap.add_argument("-v", "--verbose", action="store_true")
     ARGS = ap.parse_args()
