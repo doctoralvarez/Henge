@@ -4,6 +4,12 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.11 (123)
+
+- Mac tools has a Trackpad and mouse section with two sliders: Pointer speed (now down to 0.1×, for when a
+  small move on the iPad's trackpad sends the Mac's pointer too far) and Scroll speed. Both apply at once,
+  while the Mac runs; Pointer speed used to wait for the next start. Settings uses the same range.
+
 ## 0.6.10 (122)
 
 - The installed version shows in Settings (New versions) and in a session's Details (About).

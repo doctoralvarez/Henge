@@ -151,7 +151,7 @@
 "Reverse scrolling" = "Invertir desplazamiento";
 "Swap physical right and middle buttons" = "Intercambiar los botones físicos derecho y central";
 "Only enable this if your physical mouse's right and middle buttons are reversed in the Mac. Touch controls stay unchanged. Restart the Mac session to apply." = "Actívalo solo si los botones derecho y central de tu ratón salen al revés en el Mac. Los controles táctiles no cambian. Reinicia la sesión del Mac para aplicarlo.";
-"A Magic Keyboard or a Bluetooth mouse moves the Mac's pointer. Pointer speed changes apply the next time a Mac starts; scroll speed changes apply immediately." = "Un Magic Keyboard o un ratón Bluetooth mueven el puntero del Mac. La velocidad del puntero se aplica la próxima vez que inicie un Mac; la de desplazamiento, al instante.";
+"A Magic Keyboard or a Bluetooth mouse moves the Mac's pointer. Pointer and scroll speed changes apply immediately, also from Mac tools during a session." = "Un Magic Keyboard o un ratón Bluetooth mueven el puntero del Mac. La velocidad del puntero y la de desplazamiento cambian al instante, también desde Herramientas del Mac durante la sesión.";
 "Input mode" = "Modo de entrada";
 "Touchscreen" = "Pantalla táctil";
 "Volume buttons" = "Botones de volumen";
@@ -504,3 +504,8 @@
 "%@ temperature" = "Temperatura del %@";
 "iOS tells apps only how hot the device is, in four levels, not degrees. It lowers the processors' speed by itself as it gets hotter, so builds take longer before anything else happens." = "iOS solo les dice a las apps qué tan caliente está el dispositivo, en cuatro niveles, no en grados. Conforme se calienta, baja solo la velocidad de los procesadores, así que las compilaciones tardan más antes de que pase cualquier otra cosa.";
 "A runner" = "Un runner";
+
+/* 0.6.11: speeds in Mac tools */
+"Trackpad and mouse" = "Trackpad y ratón";
+"Default speeds" = "Velocidades predeterminadas";
+"For the iPad's trackpad or a mouse. If a small move sends the pointer too far, lower Pointer speed. Changes apply immediately." = "Para el trackpad del iPad o un ratón. Si un movimiento pequeño lleva el puntero muy lejos, baja la Velocidad del puntero. Los cambios se aplican al instante.";

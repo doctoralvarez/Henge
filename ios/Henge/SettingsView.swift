@@ -88,7 +88,7 @@ struct SettingsView: View {
                     Section("Mouse and Trackpad") {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Pointer speed")
-                            Slider(value: $mouseSpeed, in: 0.5...3)
+                            Slider(value: $mouseSpeed, in: 0.1...3)
                         }
                         Toggle("Reverse scrolling", isOn: $reverseScrolling)
                         VStack(alignment: .leading, spacing: 4) {
@@ -98,7 +98,7 @@ struct SettingsView: View {
                         Toggle("Swap physical right and middle buttons", isOn: $swapMouseButtons)
                         Text("Only enable this if your physical mouse's right and middle buttons are reversed in the Mac. Touch controls stay unchanged. Restart the Mac session to apply.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text("A Magic Keyboard or a Bluetooth mouse moves the Mac's pointer. Pointer speed changes apply the next time a Mac starts; scroll speed changes apply immediately.")
+                        Text("A Magic Keyboard or a Bluetooth mouse moves the Mac's pointer. Pointer and scroll speed changes apply immediately, also from Mac tools during a session.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .listRowBackground(Desk.card)

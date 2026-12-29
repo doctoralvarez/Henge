@@ -329,6 +329,8 @@ final class MacHelper: ObservableObject {
 struct MacToolsView: View {
     @ObservedObject private var helper = MacHelper.shared
     @AppStorage(MacHelper.spotlightKey) private var pauseSpotlight = true
+    @AppStorage(HardwareMouse.speedKey) private var pointerSpeed = 1.0
+    @AppStorage(HardwareMouse.scrollSpeedKey) private var scrollSpeed = 0.3
     @State private var chosen: Set<String> = ["derived", "caches", "simcaches", "simulators"]
     @State private var confirming = false
     /// Closes this, then types at the Mac's cursor.
@@ -337,6 +339,7 @@ struct MacToolsView: View {
     var body: some View {
         NavigationStack {
             List {
+                trackpadSection
                 if helper.reachable {
                     runnersSection
                     temperatureSection
@@ -403,6 +406,29 @@ struct MacToolsView: View {
     }
 
     // MARK: Temperature
+
+    /// The iPad's trackpad (Magic Keyboard) or mouse: how far the Mac's pointer goes and how fast pages scroll.
+    /// Both apply at once, while the Mac runs.
+    private var trackpadSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent(L("Pointer speed"), value: String(format: "%.2f×", pointerSpeed))
+                Slider(value: $pointerSpeed, in: 0.1...3)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent(L("Scroll speed"), value: String(format: scrollSpeed < 0.1 ? "%.2f×" : "%.1f×", scrollSpeed))
+                Slider(value: $scrollSpeed, in: 0.01...1.5)
+            }
+            Button(L("Default speeds")) {
+                pointerSpeed = 1.0
+                scrollSpeed = 0.3
+            }
+        } header: {
+            Text(L("Trackpad and mouse"))
+        } footer: {
+            Text(L("For the iPad's trackpad or a mouse. If a small move sends the pointer too far, lower Pointer speed. Changes apply immediately."))
+        }
+    }
 
     private var temperatureSection: some View {
         let (title, color, advice) = Self.heatText(helper.heat)

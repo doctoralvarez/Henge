@@ -293,8 +293,18 @@ final class HardwareMouse {
         input.scroll.valueChangedHandler = { [weak self] _, first, second in self?.scrolled(first, second) }
     }
 
+    /// The pointer speed as set now (Settings or Mac tools), so a change applies at once, not at the next start.
+    /// 0.1 to 3: below 1 the Mac's pointer moves less than the trackpad's raw motion.
+    static func currentSpeed() -> Float {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: speedKey) != nil else { return 1 }
+        let v = defaults.double(forKey: speedKey)
+        return Float(v.isFinite ? min(max(v, 0.1), 3) : 1)
+    }
+
     /// GameController's Y runs upward. What doesn't make a whole step yet waits for the next move.
     private func moved(_ dx: Float, _ dy: Float) {
+        speed = Self.currentSpeed()
         restX += dx * speed
         restY -= dy * speed
         let x = restX.rounded(), y = restY.rounded()
