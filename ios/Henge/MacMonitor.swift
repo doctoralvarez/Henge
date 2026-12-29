@@ -35,6 +35,7 @@ final class MacMonitor: ObservableObject {
     func begin(_ mac: VirtualMac, started: Date, cpus: Int, ramMB: Int) {
         self.mac = mac
         self.started = started
+        CompanionLink.shared.begin() // fork 0.6.13: My Henge
         phase = .running
         free = nil
         warned = []
@@ -70,6 +71,7 @@ final class MacMonitor: ObservableObject {
         let memory = henge_available_memory()
         BackgroundRest.shared.tick(away: away, memory: Int(memory))
         MacHelper.shared.tick(away: away)
+        CompanionLink.shared.tick(mac: mac, away: away, heat: heat) // fork 0.6.13: My Henge, every 30 s or on a change
         if memory > 0, memory < 300 << 20 {
             warn("memory", L("Henge is short of memory"), L("iOS may close it, which turns the Mac off at once. Save your work."))
         }
@@ -98,6 +100,7 @@ final class MacMonitor: ObservableObject {
     func stopped(unexpected: Bool) {
         guard !ended else { return }
         ended = true
+        CompanionLink.shared.stopped(mac: mac) // fork 0.6.13: My Henge shows it off at once
         if unexpected { CrashReports.stopped(why: "The Mac stopped by itself: \(String(cString: henge_vm_exit_reason()))") } else { CrashReports.sessionEnded() }
         BackgroundRest.shared.end()
         MacHelper.shared.end()

@@ -509,3 +509,13 @@
 "Trackpad and mouse" = "Trackpad y ratón";
 "Default speeds" = "Velocidades predeterminadas";
 "For the iPad's trackpad or a mouse. If a small move sends the pointer too far, lower Pointer speed. Changes apply immediately." = "Para el trackpad del iPad o un ratón. Si un movimiento pequeño lleva el puntero muy lejos, baja la Velocidad del puntero. Los cambios se aplican al instante.";
+
+/* 0.6.13: My Henge */
+"Send this Mac's status" = "Enviar el estado de esta Mac";
+"Copy" = "Copiar";
+"Not sent: %@" = "No se envió: %@";
+"Sent at %@" = "Enviado a las %@";
+"New Code" = "Código nuevo";
+"Make a new code?" = "¿Hacer un código nuevo?";
+"The My Henge app stops seeing this Mac until you type the new code in it." = "La app My Henge deja de ver esta Mac hasta que escribas en ella el código nuevo.";
+"Type this code in the My Henge app on your iPhone or iPad to see this Mac's runners, builds and steps live, with widgets, a Live Activity and notifications. Every Mac has its own code." = "Escribe este código en la app My Henge de tu iPhone o iPad para ver en vivo los runners, compilaciones y pasos de esta Mac, con widgets, Live Activity y notificaciones. Cada Mac tiene su propio código.";

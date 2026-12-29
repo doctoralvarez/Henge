@@ -4,6 +4,13 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.13 (125)
+
+- My Henge: every Mac has its own code (Mac tools › My Henge). While the Mac runs, Henge sends what it is doing
+  (runners, the job and step each one is at, CPU, in front or away) every 30 s and at once when a build starts or
+  ends, to la-push-relay; the My Henge app reads it with the code and shows it in widgets, a Live Activity and
+  notifications. The key that proves a report comes from this Mac never leaves Henge. It can be turned off there.
+
 ## 0.6.12 (124)
 
 - iOS closed Henge two minutes after it went to the background while the Mac compiled: its limit is 80 % of

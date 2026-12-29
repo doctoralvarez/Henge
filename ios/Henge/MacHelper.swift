@@ -76,6 +76,8 @@ final class MacHelper: ObservableObject {
     private static var pausesSpotlight: Bool { UserDefaults.standard.object(forKey: spotlightKey) as? Bool ?? true }
 
     private var mac: VirtualMac?
+    /// fork 0.6.13: the running Mac, for Mac tools (My Henge code)
+    var currentMac: VirtualMac? { mac }
     private var spotlightAskedAt = Date.distantPast
     private var toldDenied = false
     private var toldGraphics: Set<String> = []
@@ -340,6 +342,7 @@ struct MacToolsView: View {
         NavigationStack {
             List {
                 trackpadSection
+                CompanionSection(mac: helper.currentMac)
                 if helper.reachable {
                     runnersSection
                     temperatureSection
