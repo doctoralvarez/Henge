@@ -176,6 +176,7 @@ final class BackgroundRest {
         let short = memory > 0 && memory < 200 << 20
         guard short || Date().timeIntervalSince(busyAt) >= Self.idleFor else { return }
         saving = true
+        BackgroundCPUBudget.shared.stop() // the save pauses the Mac itself; no turns under it (fork 0.6.12)
         HengeLog.log("resume", short ? "memory is short in the background: saving the Mac" : "the Mac is idle in the background: saving it")
         Task {
             let problem = await InstantResume.save(session.mac, ramMB: session.ramMB, cpus: session.cpus, close: false)

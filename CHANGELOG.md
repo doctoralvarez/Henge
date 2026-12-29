@@ -4,6 +4,14 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.12 (124)
+
+- iOS closed Henge two minutes after it went to the background while the Mac compiled: its limit is 80 % of
+  ONE core over 60 s (cpu_resource_fatal), and the Mac uses several. In the background the Mac now runs in
+  turns, at most 60 % of one core (paused when that share is used, run on when a second of CPU is earned back),
+  so iOS leaves it alone; it is slower while away and at full speed again once Henge is in front. The log says
+  every 30 s how much it ran.
+
 ## 0.6.11 (123)
 
 - Mac tools has a Trackpad and mouse section with two sliders: Pointer speed (now down to 0.1×, for when a

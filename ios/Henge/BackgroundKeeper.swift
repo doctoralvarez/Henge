@@ -1,5 +1,10 @@
-// Fork doctoralvarez/Henge - version 1.1.0
+// Fork doctoralvarez/Henge - version 1.2.0
 // Changelog:
+//  - 1.2.0 (2026-12-28 20:05 America/Mazatlan): iOS killed Henge 0.6.11 two minutes into the background while the Mac
+//    compiled (cpu_resource_fatal: 48 s of CPU in 59 s, the limit is 80 % of ONE core over 60 s). In the background the
+//    Mac now runs in turns (BackgroundCPUBudget): it is paused whenever Henge has used its share (60 % of one core,
+//    measured from the process's own CPU time) and runs on once a second of CPU has been earned back. Slower while
+//    away, but iOS no longer closes it. Back in front it runs at full speed again. Needs proper testing.
 //  - 1.1.0 (2026-12-24 15:59 America/Mazatlan): the GPU is let go as soon as Henge stops being active (Notification
 //    Center, Control Center, an alert), not only in the background. Henge 0.6.6 closed while the iPad's Notification
 //    Center came down: Metal was building a pipeline for the Mac's screen (os_unfair_lock corrupt). Needs proper testing.
@@ -57,6 +62,7 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
     }
 
     func end() {
+        BackgroundCPUBudget.shared.stop()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         watching?.cancel()
@@ -82,6 +88,7 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
             done.signal()
         }
         if done.wait(timeout: .now() + 4) == .timedOut { HengeLog.log("background", "the Mac took long to let go of the GPU") }
+        BackgroundCPUBudget.shared.start()
         watching = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -97,6 +104,7 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
         watching?.cancel()
         watching = nil
         HengeLog.log("background", "back after \(Int(Date().timeIntervalSince(leftAt))) s")
+        BackgroundCPUBudget.shared.stop()
         play()
         InstantResume.queue.async { Self.setAway(false) } // runs it on too, if it was resting
     }
@@ -111,6 +119,7 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
 
     /// The Mac was saved and paused in the background: nothing keeps Henge awake any more.
     func rest() {
+        BackgroundCPUBudget.shared.stop()
         guard away else { return }
         watching?.cancel()
         watching = nil
@@ -174,5 +183,91 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways { manager.startUpdatingLocation() }
+    }
+}
+
+
+/// iOS kills an app in the background that uses more than 80 % of one core over 60 s (cpu_resource_fatal). The Mac,
+/// on several cores, uses that up in seconds, so while Henge is away it runs in turns: a token bucket fills at `rate`
+/// (cores) and the process's own CPU time empties it; the Mac is paused when it is empty and runs on once `burst`
+/// seconds of CPU are back. Over any 60 s that is at most rate x 60 + capacity seconds of CPU (39 s of the 48 allowed).
+final class BackgroundCPUBudget {
+    static let shared = BackgroundCPUBudget()
+    private let rate = 0.6        // cores, under iOS's 0.8
+    private let capacity = 3.0    // seconds of CPU at most saved up
+    private let burst = 1.0       // seconds of CPU earned back before it runs on
+    private let queue = DispatchQueue(label: "henge.background-cpu")
+    private var timer: DispatchSourceTimer?
+    private var tokens = 0.0
+    private var lastCPU = 0.0
+    private var lastWall = 0.0
+    private var pausedByUs = false
+    private var reportAt = 0.0
+    private var ranFor = 0.0, pausedFor = 0.0, cpuSinceReport = 0.0
+
+    private static func processCPU() -> Double {
+        var u = rusage()
+        getrusage(RUSAGE_SELF, &u)
+        return Double(u.ru_utime.tv_sec) + Double(u.ru_utime.tv_usec) / 1e6 + Double(u.ru_stime.tv_sec) + Double(u.ru_stime.tv_usec) / 1e6
+    }
+
+    func start() {
+        guard BackgroundKeeper.enabled else { return }
+        queue.async { [self] in
+            guard timer == nil else { return }
+            tokens = 0
+            lastCPU = Self.processCPU()
+            lastWall = CACurrentMediaTime()
+            reportAt = lastWall + 30
+            ranFor = 0; pausedFor = 0; cpuSinceReport = 0
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now() + 0.05, repeating: 0.05, leeway: .milliseconds(10))
+            t.setEventHandler { [weak self] in self?.tick() }
+            timer = t
+            t.resume()
+            HengeLog.log("background", "CPU budget on: the Mac runs in turns, at most \(Int(rate * 100)) % of one core")
+        }
+    }
+
+    /// Synchronous, so a save that follows never finds the Mac being run on under it
+    func stop() {
+        queue.sync { [self] in
+            guard let t = timer else { return }
+            t.cancel()
+            timer = nil
+            if pausedByUs { resume() }
+            HengeLog.log("background", "CPU budget off: the Mac runs at full speed")
+        }
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime(), cpu = Self.processCPU()
+        let dt = now - lastWall, used = cpu - lastCPU
+        lastWall = now; lastCPU = cpu
+        tokens = min(capacity, tokens + rate * dt - used)
+        cpuSinceReport += used
+        if pausedByUs { pausedFor += dt } else { ranFor += dt }
+        if henge_vm_state() == 1, !pausedByUs, tokens <= 0 {
+            pause()
+        } else if pausedByUs, tokens >= burst {
+            resume()
+        } else if pausedByUs, henge_vm_state() != 4 {
+            pausedByUs = false // someone else ran it on, or it stopped
+        }
+        if now >= reportAt {
+            let span = max(0.001, ranFor + pausedFor)
+            HengeLog.log("background", String(format: "CPU budget: %.0f %% of one core, the Mac ran %.0f %% of the time", cpuSinceReport / span * 100, ranFor / span * 100))
+            reportAt = now + 30; ranFor = 0; pausedFor = 0; cpuSinceReport = 0
+        }
+    }
+
+    private func pause() {
+        var buffer = [CChar](repeating: 0, count: 128)
+        if henge_vm_pause(&buffer, buffer.count) == 0 { pausedByUs = true }
+    }
+
+    private func resume() {
+        pausedByUs = false
+        if henge_vm_state() == 4 { _ = henge_vm_continue() }
     }
 }
