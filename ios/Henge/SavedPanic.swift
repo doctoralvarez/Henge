@@ -1,7 +1,7 @@
 // SavedPanic.swift - fork doctoralvarez/Henge
-// Version: 1.0.0 - 2026-12-30 15:15 (America/Mazatlan)
+// Version: 1.0.0 - 2026-12-30 15:00 (America/Mazatlan)
 // CHANGELOG
-// 1.0.0 (2026-12-30 15:15) - First version: find and blank a kernel panic kept in auxiliary.bin, with a copy to undo.
+// 1.0.0 (2026-12-30 15:00) - First version: find and blank a kernel panic kept in auxiliary.bin, with a copy to undo.
 
 import Foundation
 
