@@ -15,6 +15,9 @@ struct MacSettingsView: View {
     @State private var lastBackup: Date?
     @State private var note: String?        // how the last backup went,
     @State private var compactNote: String? // and the last compacting
+    @State private var confirmPanicClear = false // fork 0.6.14: crash report kept in auxiliary.bin
+    @State private var confirmPanicRestore = false
+    @State private var panicNote: String?
     @AppStorage(Backups.remindKey) private var remind = true
     @AppStorage("henge.cpus") private var cpus = 4
 
@@ -294,6 +297,16 @@ struct MacSettingsView: View {
         } message: {
             Text("This cannot be undone and the disk cannot be made smaller, so back up first. The saved state for instant resume is discarded, so the next start boots the Mac afresh. Then start the Mac and run this in Terminal: \(DiskGrowth.guestCommand)")
         }
+        .confirmationDialog("Clear the saved crash report?", isPresented: $confirmPanicClear, titleVisibility: .visible) {
+            Button("Look and Clear") { clearPanic() }
+        } message: {
+            Text("For when the Mac says \"Your computer was restarted because of a problem\" at every start, for the same old crash. Henge looks for that report in this Mac's auxiliary storage and blanks it, after keeping a copy of the file so it can be put back. With the Mac shut down. The saved state for instant resume is discarded, so the next start boots the Mac afresh.")
+        }
+        .confirmationDialog("Put back the auxiliary storage?", isPresented: $confirmPanicRestore, titleVisibility: .visible) {
+            Button("Put It Back") { restorePanic() }
+        } message: {
+            Text("The file as it was before the crash report was cleared. With the Mac shut down.")
+        }
         .confirmationDialog("Delete \(mac.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 machines.delete(mac.id)
@@ -388,6 +401,21 @@ struct MacSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             divider
+            // fork 0.6.14: a crash report that macOS shows at every start
+            row("Clear Saved Crash Report", symbol: "exclamationmark.triangle", tint: Desk.accentLight) { confirmPanicClear = true }
+            if SavedPanic.hasBackup(for: mac.aux) {
+                divider
+                row("Put Back Auxiliary Storage", symbol: "arrow.uturn.backward", tint: Desk.accentLight) { confirmPanicRestore = true }
+            }
+            if let panicNote {
+                VStack(alignment: .leading) {
+                    Text(panicNote).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                }
+                .padding(.horizontal, 17)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            divider
             row("Delete this Mac", symbol: nil, tint: Desk.bad) { confirmDelete = true }
         }
         .deskCard()
@@ -442,6 +470,33 @@ struct MacSettingsView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             growing = false
         }
+    }
+
+    /// fork 0.6.14: blank a panic kept in auxiliary.bin (see SavedPanic).
+    private func clearPanic() {
+        if [1, 3, 4].contains(henge_vm_state()) { panicNote = L("Shut the Mac down first."); return }
+        InstantResume.discard(for: mac)
+        do {
+            let r = try SavedPanic.clear(aux: mac.aux)
+            if r.found == 0 {
+                panicNote = L("No crash report was found in the auxiliary storage; nothing was changed.")
+            } else {
+                panicNote = L("Cleared \(r.found) crash report(s) (\(r.cleared / 1024) KB). Start the Mac: the warning should not come back. If anything goes wrong, use Put Back Auxiliary Storage.")
+            }
+            HengeLog.log("machines", "saved panic in \(mac.name): found \(r.found), blanked \(r.cleared) bytes")
+        } catch {
+            panicNote = "\(error)"
+            HengeLog.log("machines", "could not clear the saved panic of \(mac.name): \(error)")
+        }
+    }
+
+    private func restorePanic() {
+        if [1, 3, 4].contains(henge_vm_state()) { panicNote = L("Shut the Mac down first."); return }
+        InstantResume.discard(for: mac)
+        do {
+            try SavedPanic.restore(aux: mac.aux)
+            panicNote = L("The auxiliary storage is as it was before.")
+        } catch { panicNote = "\(error)" }
     }
 
     private func save() {

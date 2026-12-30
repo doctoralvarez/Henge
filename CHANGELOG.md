@@ -4,6 +4,14 @@ Henge collects the fixes from the community forks of [Leviidev/Henge](https://gi
 into one build, with a few additions, aimed above all at iPad (tested hardware: iPad Pro M4).
 Every change keeps its original author in the git history.
 
+## 0.6.14 (126)
+
+- A Mac that says "Your computer was restarted because of a problem" at every start, always for the same old crash
+  (same process, same addresses): Henge gives the Mac fresh RAM at each boot, so that report is kept in the Mac's
+  auxiliary storage and macOS never clears it there. A Mac's settings now have "Clear Saved Crash Report": with the
+  Mac shut down, Henge looks for the panic text in auxiliary.bin and blanks that region only, after copying the
+  whole file aside; "Put Back Auxiliary Storage" restores the copy. If no report is found, nothing is changed.
+
 ## 0.6.13 (125)
 
 - My Henge: every Mac has its own code (Mac tools › My Henge). While the Mac runs, Henge sends what it is doing
