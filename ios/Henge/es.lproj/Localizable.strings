@@ -519,3 +519,17 @@
 "Make a new code?" = "¿Hacer un código nuevo?";
 "The My Henge app stops seeing this Mac until you type the new code in it." = "La app My Henge deja de ver esta Mac hasta que escribas en ella el código nuevo.";
 "Type this code in the My Henge app on your iPhone or iPad to see this Mac's runners, builds and steps live, with widgets, a Live Activity and notifications. Every Mac has its own code." = "Escribe este código en la app My Henge de tu iPhone o iPad para ver en vivo los runners, compilaciones y pasos de esta Mac, con widgets, Live Activity y notificaciones. Cada Mac tiene su propio código.";
+
+/* fork 0.6.14: crash report kept in auxiliary.bin */
+"Clear Saved Crash Report" = "Borrar reporte de error guardado";
+"Put Back Auxiliary Storage" = "Restaurar almacenamiento auxiliar";
+"Clear the saved crash report?" = "¿Borrar el reporte de error guardado?";
+"Look and Clear" = "Buscar y borrar";
+"For when the Mac says \"Your computer was restarted because of a problem\" at every start, for the same old crash. Henge looks for that report in this Mac's auxiliary storage and blanks it, after keeping a copy of the file so it can be put back. With the Mac shut down. The saved state for instant resume is discarded, so the next start boots the Mac afresh." = "Para cuando el Mac dice \"Your computer was restarted because of a problem\" en cada arranque, por el mismo error viejo. Henge busca ese reporte en el almacenamiento auxiliar de este Mac y lo borra, después de guardar una copia del archivo para poder restaurarlo. Con el Mac apagado. Se descarta el estado guardado para reanudar al instante, así que el siguiente arranque inicia el Mac desde cero.";
+"Put back the auxiliary storage?" = "¿Restaurar el almacenamiento auxiliar?";
+"Put It Back" = "Restaurar";
+"The file as it was before the crash report was cleared. With the Mac shut down." = "El archivo como estaba antes de borrar el reporte de error. Con el Mac apagado.";
+"Shut the Mac down first." = "Primero apaga el Mac.";
+"No crash report was found in the auxiliary storage; nothing was changed." = "No se encontró ningún reporte de error en el almacenamiento auxiliar; no se cambió nada.";
+"Cleared %d crash report(s) (%d KB). Start the Mac: the warning should not come back. If anything goes wrong, use Put Back Auxiliary Storage." = "Se borraron %d reporte(s) de error (%d KB). Enciende el Mac: el aviso ya no debería salir. Si algo sale mal, usa Restaurar almacenamiento auxiliar.";
+"The auxiliary storage is as it was before." = "El almacenamiento auxiliar quedó como estaba antes.";

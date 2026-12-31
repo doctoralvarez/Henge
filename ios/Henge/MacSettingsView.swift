@@ -481,7 +481,7 @@ struct MacSettingsView: View {
             if r.found == 0 {
                 panicNote = L("No crash report was found in the auxiliary storage; nothing was changed.")
             } else {
-                panicNote = L("Cleared \(r.found) crash report(s) (\(r.cleared / 1024) KB). Start the Mac: the warning should not come back. If anything goes wrong, use Put Back Auxiliary Storage.")
+                panicNote = L("Cleared %d crash report(s) (%d KB). Start the Mac: the warning should not come back. If anything goes wrong, use Put Back Auxiliary Storage.", r.found, r.cleared / 1024)
             }
             HengeLog.log("machines", "saved panic in \(mac.name): found \(r.found), blanked \(r.cleared) bytes")
         } catch {
